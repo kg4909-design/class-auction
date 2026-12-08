@@ -217,6 +217,9 @@ button.wide{width:100%;margin-top:.6rem;padding:.85em}
 #rFileMsg.ok{color:#7ff0b4}#rFileMsg.err{color:#ff9a9a}
 [hidden]{display:none!important}
 #bwj-slot #bwj-badge{z-index:auto}
+button.peek{background:#ffffff14;border:1px dashed var(--line);padding:.1em .7em;border-radius:8px;letter-spacing:.15em;color:var(--mut)}
+.htools button.on{background:var(--teal);color:#002a1e}
+#connBar{position:fixed;left:0;right:0;top:0;z-index:2147483100;background:#c0392b;color:#fff;text-align:center;font-weight:800;padding:.55rem .8rem;font-size:.95rem;box-shadow:0 4px 18px #0009}
 </style>
 </head>
 <body>
@@ -1825,6 +1828,7 @@ class MockDB {
   _load() { try { const raw = localStorage.getItem(this.KEY); this.data = raw ? JSON.parse(raw) : {}; } catch (e) { this.persist = false; } }
   _save() { if (!this.persist) return; try { localStorage.setItem(this.KEY, JSON.stringify(this.data)); } catch (e) { this.persist = false; } }
   now() { return Date.now(); }
+  onConnection(cb) { setTimeout(() => cb(true), 0); return () => { }; }
   _parts(p) { return String(p).split('/').filter(Boolean); }
   _read(p) { let n = this.data; for (const k of this._parts(p)) { if (n == null || typeof n !== 'object') return null; n = n[k]; } return n === undefined ? null : n; }
   _write(p, v) {
@@ -1873,6 +1877,7 @@ class FbDB {
     m.onValue(m.ref(db, '.info/serverTimeOffset'), s => { this.offset = s.val() || 0; });
   }
   now() { return Date.now() + this.offset; }
+  onConnection(cb) { return this.m.onValue(this.m.ref(this.db, '.info/connected'), s => cb(!!s.val())); }
   watch(path, cb) { return this.m.onValue(this.m.ref(this.db, path), s => cb(s.val()), err => { console.error(err); cb(undefined, err); }); }
   async get(path) { const s = await this.m.get(this.m.ref(this.db, path)); return s.val(); }
   async set(path, v) { await this.m.set(this.m.ref(this.db, path), normalizeVal(v, path)); }
@@ -1906,6 +1911,22 @@ class Store {
 /* =====================================================================
    도메인 로직 (교사/학생 화면이 함께 사용)
 ===================================================================== */
+
+/* ---------- 연결 상태: 끊기면 위에 안내, 다시 붙으면 자동으로 사라짐 ---------- */
+const ConnWatch = {
+  db: null, offline: false, subs: [], timer: null, unsub: null,
+  start(db) {
+    if (this.db === db) return; this.stop(); this.db = db;
+    let bar = document.getElementById('connBar'); if (!bar) { bar = document.createElement('div'); bar.id = 'connBar'; bar.hidden = true; bar.textContent = '📡 연결이 끊겼어요 — 자동으로 다시 연결하는 중이에요. 화면을 닫지 말고 잠시만 기다려 주세요'; document.body.appendChild(bar); }
+    this.unsub = db.onConnection(on => {
+      clearTimeout(this.timer);
+      if (on) { this.set(false); } else this.timer = setTimeout(() => this.set(true), 2500); // 잠깐 흔들리는 건 무시
+    });
+  },
+  set(off) { this.offline = off; const bar = document.getElementById('connBar'); if (bar) bar.hidden = !off; this.subs.forEach(f => { try { f(off); } catch (e) { } }); },
+  stop() { clearTimeout(this.timer); try { this.unsub && this.unsub(); } catch (e) { } this.unsub = null; this.db = null; this.offline = false; const bar = document.getElementById('connBar'); if (bar) bar.hidden = true; }
+};
+
 const DEFAULTS = { currency: '코인', startCoins: 100, maxWins: 1, countdownSec: 5, extendSec: 3, increments: '1,5,10', bonusCap: 50, round: 1, autoReveal: false, studentSound: false };
 const STATUS_TXT = { idle: '준비 중', ready: '입찰 대기', open: '🔥 입찰 중', counting: '⏱ 카운트다운', paused: '⏸ 일시정지', sold: '🎉 낙찰', unsold: '유찰' };
 
@@ -1953,6 +1974,52 @@ async function doBid(db, code, S, sid, amt) {
     return n;
   });
   return r.committed;
+}
+
+
+/* ---------- 카운트다운 종료·낙찰 처리 (교사 화면이 기본, 교사 화면이 꺼지면 학생 화면이 대신) ----------
+   · finalizeAuction: 트랜잭션이라 여러 화면이 동시에 불러도 한 번만 결정됨
+   · settleAuction: 학생 문서에 applySeq(처리한 판매 번호)를 남겨서 여러 화면이 동시에 불러도 코인이 두 번 빠지지 않음 */
+async function finalizeAuction(db, code, S) {
+  const now = db.now();
+  await db.txn(`rooms/${code}/auction`, a => {
+    if (a == null || a.status !== 'counting' || (a.endsAt || 0) > now) return undefined;
+    const it = (S.items || {})[a.itemId] || {}, seq = (a.seq || 0) + 1;
+    const base = { itemId: a.itemId, itemName: it.name || '', seq, ts: now, applied: false };
+    const stu = a.topId ? (S.students || {})[a.topId] : null;
+    if (a.topId && stu && (stu.coins || 0) >= (a.cur || 0)) return { ...a, status: 'sold', endsAt: null, seq, result: { ...base, kind: 'sold', winnerId: a.topId, winnerLabel: a.topLabel || labelById(S, a.topId), price: a.cur || 0 } };
+    return { ...a, status: 'unsold', endsAt: null, seq, result: { ...base, kind: 'unsold', reason: a.topId ? 'coin' : 'nobid', price: 0 } };
+  });
+}
+async function settleAuction(db, code, S, res) {
+  const P = p => `rooms/${code}/${p}`, set = settingsOf(S), it = (S.items || {})[res.itemId], upd = {};
+  if (res.kind === 'sold') {
+    await db.txn(P('students/' + res.winnerId), st => {
+      if (st == null || st.applySeq === res.seq) return st == null ? st : undefined; // 이미 처리됨
+      return { ...st, coins: Math.max(0, (st.coins || 0) - res.price), wins: (st.wins || 0) + 1, applySeq: res.seq };
+    });
+    if (it) {
+      upd[P(`items/${res.itemId}/status`)] = 'sold'; upd[P(`items/${res.itemId}/winner`)] = res.winnerId; upd[P(`items/${res.itemId}/price`)] = res.price; upd[P(`items/${res.itemId}/round`)] = set.round;
+      if (set.autoReveal && it.blind) { upd[P(`items/${res.itemId}/revealed`)] = true; upd[P('auction/revealed')] = true; }
+    }
+  } else if (it) upd[P(`items/${res.itemId}/status`)] = 'unsold';
+  upd[P('auction/result/applied')] = true;
+  await db.update(upd);
+}
+
+/* ---------- 방 관리: 사용 기록(roomIndex)과 오래된 방 자동 정리 ---------- */
+const ROOM_KEEP_DAYS = 7, ROOM_KEEP_MS = ROOM_KEEP_DAYS * 86400000;
+async function touchRoom(db, code) { try { await db.set('roomIndex/' + code, db.now()); } catch (e) { console.warn('roomIndex', e); } }
+async function sweepRooms(db, skipCode) {
+  try {
+    const last = int(LS.get('auction.sweepAt'), 0); if (Date.now() - last < 30 * 60000) return 0; LS.set('auction.sweepAt', String(Date.now()));
+    const idx = (await db.get('roomIndex')) || {}, cutoff = db.now() - ROOM_KEEP_MS; let n = 0;
+    for (const [code, ts] of Object.entries(idx)) {
+      if (n >= 10) break; if (code === skipCode || typeof ts !== 'number' || ts > cutoff) continue;
+      await db.remove('rooms/' + code); await db.remove('roomIndex/' + code); n++;
+    }
+    return n;
+  } catch (e) { console.warn('sweep', e); return 0; }
 }
 
 function parseItems(text) {
@@ -2122,6 +2189,7 @@ const HOST_HTML = `
     </nav>
     <div class="htools">
       <button data-act="copyLink" title="학생 접속 링크 복사">🔗</button>
+      <button data-act="hideCoins" id="hHide" title="TV에 학생 코인이 보이지 않게 가리기/보이기"></button>
       <button data-act="mute" id="hMute" title="효과음 켜기/끄기">🔊</button>
       <button data-act="fs" title="전체화면">⛶</button>
       <button data-act="exit" title="처음 화면으로 (데이터는 유지)">🚪</button>
@@ -2216,7 +2284,7 @@ const HOST_HTML = `
     </div>
     <div class="card danger">
       <h3>🧹 경매 종료 및 모든 데이터 영구 삭제</h3>
-      <p class="mut small">학생 명단·코인·낙찰 기록·물품 데이터를 Firebase 에서 완전히 지웁니다. 지우기 전에 <b>결과 CSV</b>를 먼저 저장하세요. 되돌릴 수 없어요.</p>
+      <p class="mut small">마지막으로 쓴 지 ${ROOM_KEEP_DAYS}일이 지난 방은 자동으로 삭제돼요. 지금 바로 지우려면 아래 버튼을 쓰세요. 학생 명단·코인·낙찰 기록·물품 데이터를 완전히 지웁니다. 지우기 전에 <b>결과 CSV</b>를 먼저 저장하세요. 되돌릴 수 없어요.</p>
       <div class="row wrap"><button data-act="csv">📄 결과 CSV 저장</button><button class="btn-danger" data-act="wipe">🧹 모든 데이터 영구 삭제</button></div>
     </div>
   </section>
@@ -2228,14 +2296,14 @@ class HostView {
   constructor({ db, code, demo }) {
     this.db = db; this.code = code; this.demo = !!demo; this.S = null; this.tab = 'board';
     this.finalizing = false; this.applying = false; this.ctlKey = ''; this.timer = null; this.store = null;
-    this.preview = null; this.previewSid = null; this.bots = null; this.wiped = false; this.dockKey = '';
+    this.preview = null; this.previewSid = null; this.bots = null; this.wiped = false; this.hide = LS.get('auction.showCoins') !== '1'; this.peek = {}; this.dockKey = '';
   }
   P(p) { return `rooms/${this.code}/${p}`; }
 
   mount() {
     const root = this.root = $('#app');
     root.innerHTML = HOST_HTML;
-    $('#hCode', root).textContent = this.code; this.renderQr();
+    $('#hCode', root).textContent = this.code; this.renderQr(); this.syncHide();
     $('#hDemo', root).hidden = !this.demo;
     Sfx.on = LS.get('auction.mute') !== '1'; $('#hMute', root).textContent = Sfx.on ? '🔊' : '🔇';
     this.stage = new Stage($('#hStage', root), { db: this.db });
@@ -2247,9 +2315,11 @@ class HostView {
     root.addEventListener('click', this._click);
     this.store = new Store(this.db, this.code, (S, err) => this.onState(S, err));
     this.timer = setInterval(() => this.tick(), 100);
+    ConnWatch.start(this.db);
+    if (!this.demo) { LS.set('auction.hostLive', this.code); touchRoom(this.db, this.code); this.beat = setInterval(() => touchRoom(this.db, this.code), 180000); }
   }
   destroy() {
-    clearInterval(this.timer); this.stopBots(); this.closePreview();
+    clearInterval(this.timer); clearInterval(this.beat); this.stopBots(); this.closePreview();
     this.store && this.store.stop(); this.root && this.root.removeEventListener('click', this._click);
   }
 
@@ -2317,10 +2387,18 @@ class HostView {
     $('#hSideInfo', this.root).textContent = `${sts.length}명 · 라운드 ${set.round}`;
     const h = sts.map(s => {
       const done = set.maxWins > 0 && (s.wins || 0) >= set.maxWins, top = a.topId === s.id && (a.status === 'open' || a.status === 'counting');
-      return `<div class="stu ${top ? 'top' : ''} ${done ? 'done' : ''}"><span class="n">${s.num}</span><span class="nm">${anon ? '' : esc(s.name || '')}</span><span class="cn">${s.coins || 0}</span><span class="wn">${(s.wins || 0) > 0 ? '🎁' + s.wins : ''}</span><button data-act="mini5" data-sid="${s.id}" title="+5 ${esc(set.currency)}">+5</button></div>`;
+      return `<div class="stu ${top ? 'top' : ''} ${done ? 'done' : ''}"><span class="n">${s.num}</span><span class="nm">${anon ? '' : esc(s.name || '')}</span><span class="cn">${this.hide ? '' : (s.coins || 0)}</span><span class="wn">${(s.wins || 0) > 0 ? '🎁' + s.wins : ''}</span><button data-act="mini5" data-sid="${s.id}" title="+5 ${esc(set.currency)}">+5</button></div>`;
     }).join('');
     const el = $('#hSide', this.root); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h || '<div class="mut small" style="padding:.8rem">명단이 비어 있어요</div>'; }
   }
+  // TV에 코인이 보이면 경매 재미가 줄어서 기본은 가림. 칸을 누르면 3초만 보임
+  maskCell(s, v, plain) {
+    if (!this.hide || (this.peek[s.id] || 0) > Date.now()) return plain ? String(v) : `<b>${v}</b>`;
+    return `<button class="peek" data-act="peek" data-sid="${s.id}" title="누르면 3초만 보여요">•••</button>`;
+  }
+  syncHide() { const b = $('#hHide', this.root); if (b) { b.textContent = this.hide ? '🙈' : '👁'; b.classList.toggle('on', !this.hide); b.title = this.hide ? '지금 TV에서 학생 코인이 가려져 있어요 (눌러서 보이기)' : '지금 학생 코인이 TV에 보여요 (눌러서 가리기)'; } }
+  a_hideCoins() { this.hide = !this.hide; LS.set('auction.showCoins', this.hide ? '0' : '1'); this.syncHide(); this.renderSide(); this.renderActiveTab(); toast(this.hide ? '🙈 학생 코인을 가렸어요 (TV에 안 보여요)' : '👁 학생 코인이 보여요 — TV에 띄우기 전에 가려 주세요', 'info', 2500); }
+  a_peek(t) { this.peek[t.dataset.sid] = Date.now() + 3000; this.renderRoster(); setTimeout(() => this.renderRoster(), 3100); }
   renderActiveTab() {
     if (this.tab === 'roster') this.renderRoster();
     else if (this.tab === 'items') this.renderItems();
@@ -2332,8 +2410,8 @@ class HostView {
     $('#rNote', this.root).textContent = `보너스 버튼은 학생당 누적 상한 ${set.bonusCap || '없음'}${set.bonusCap ? cur : ''}까지 적용돼요. ${anon ? '(번호 익명 모드)' : ''}`;
     const head = `<tr><th>번호</th><th>이름</th><th>${cur}</th><th>낙찰</th><th>보너스</th><th>접속</th><th>코인 지급·차감</th><th>관리</th></tr>`;
     const rows = sts.map(s => `<tr>
-      <td><b>${s.num}</b></td><td>${esc(s.name || '—')}</td><td class="num"><b>${s.coins || 0}</b></td>
-      <td>${s.wins || 0}${set.maxWins ? ' / ' + set.maxWins : ''}</td><td>${s.bonus || 0}</td><td>${s.claim ? '📱' : '·'}</td>
+      <td><b>${s.num}</b></td><td>${esc(s.name || '—')}</td><td class="num">${this.maskCell(s, s.coins || 0)}</td>
+      <td>${s.wins || 0}${set.maxWins ? ' / ' + set.maxWins : ''}</td><td>${this.maskCell(s, s.bonus || 0, true)}</td><td>${s.claim ? '📱' : '·'}</td>
       <td class="acts">
         <button data-act="coin" data-sid="${s.id}" data-amt="5" data-why="수업태도">+5 수업태도</button>
         <button data-act="coin" data-sid="${s.id}" data-amt="10" data-why="인성·배려">+10 인성·배려</button>
@@ -2371,7 +2449,7 @@ class HostView {
   }
   a_mute() { Sfx.on = !Sfx.on; LS.set('auction.mute', Sfx.on ? '0' : '1'); $('#hMute', this.root).textContent = Sfx.on ? '🔊' : '🔇'; if (Sfx.on) Sfx.bid(); }
   a_fs() { const d = document; if (d.fullscreenElement) d.exitFullscreen(); else d.documentElement.requestFullscreen && d.documentElement.requestFullscreen().catch(() => { }); }
-  a_exit() { App.landing(); }
+  a_exit() { LS.del('auction.hostLive'); App.landing(); }
   studentUrl() { return location.origin + location.pathname + (this.demo ? '?demo=student' : '?mode=student&room=' + this.code); }
   renderQr() {
     const box = $('#hQr', this.root); if (!box) return;
@@ -2447,35 +2525,12 @@ class HostView {
       ? { itemId: x.itemId, status: 'unsold', cur: x.cur || 0, bids: 0, revealed: x.revealed || false, seq: (x.seq || 0) + 1, result: { kind: 'unsold', reason: 'manual', itemId: x.itemId, itemName: it.name || '', price: 0, seq: (x.seq || 0) + 1, ts: now, applied: false } }
       : undefined);
   }
-  async finalize() {
-    const now = this.db.now();
-    await this.txnA(a => {
-      if (a.status !== 'counting' || (a.endsAt || 0) > now) return;
-      const it = (this.S.items || {})[a.itemId] || {}, seq = (a.seq || 0) + 1;
-      const base = { itemId: a.itemId, itemName: it.name || '', seq, ts: now, applied: false };
-      const stu = a.topId ? (this.S.students || {})[a.topId] : null;
-      if (a.topId && stu && (stu.coins || 0) >= (a.cur || 0)) return { ...a, status: 'sold', endsAt: null, seq, result: { ...base, kind: 'sold', winnerId: a.topId, winnerLabel: a.topLabel || labelById(this.S, a.topId), price: a.cur || 0 } };
-      return { ...a, status: 'unsold', endsAt: null, seq, result: { ...base, kind: 'unsold', reason: a.topId ? 'coin' : 'nobid', price: 0 } };
-    });
-  }
+  async finalize() { await finalizeAuction(this.db, this.code, this.S); }
   maybeApply() {
     const a = this.S && this.S.auction, res = a && a.result;
     if (!res || res.applied || this.applying) return;
     if (a.status !== 'sold' && a.status !== 'unsold') return;
-    this.applying = true; this.applyResult(res).catch(e => console.error(e)).finally(() => { this.applying = false; });
-  }
-  async applyResult(res) {
-    const S = this.S, P = p => this.P(p), set = settingsOf(S), it = (S.items || {})[res.itemId], upd = {};
-    if (res.kind === 'sold') {
-      const st = (S.students || {})[res.winnerId];
-      if (st) { upd[P(`students/${res.winnerId}/coins`)] = Math.max(0, (st.coins || 0) - res.price); upd[P(`students/${res.winnerId}/wins`)] = (st.wins || 0) + 1; }
-      if (it) {
-        upd[P(`items/${res.itemId}/status`)] = 'sold'; upd[P(`items/${res.itemId}/winner`)] = res.winnerId; upd[P(`items/${res.itemId}/price`)] = res.price; upd[P(`items/${res.itemId}/round`)] = set.round;
-        if (set.autoReveal && it.blind) { upd[P(`items/${res.itemId}/revealed`)] = true; upd[P('auction/revealed')] = true; }
-      }
-    } else if (it) upd[P(`items/${res.itemId}/status`)] = 'unsold';
-    upd[P('auction/result/applied')] = true;
-    await this.db.update(upd);
+    this.applying = true; settleAuction(this.db, this.code, this.S, res).catch(e => console.error(e)).finally(() => { this.applying = false; });
   }
   async a_reveal() {
     const a = this.S.auction || {}; if (!a.itemId) return;
@@ -2701,7 +2756,7 @@ class HostView {
     openModal(`<h3>🧹 모든 데이터 영구 삭제</h3><p>학생 명단·코인·낙찰 기록·물품·경매방이 <b>완전히 삭제</b>됩니다. 되돌릴 수 없어요.</p><label>확인을 위해 <b>삭제</b> 라고 입력하세요</label><input id="wTxt" autocomplete="off"><div class="row end"><button data-close>취소</button><button class="btn-danger" data-ok disabled>영구 삭제</button></div>`, {
       onMount: (el, close) => {
         const ok = $('[data-ok]', el); $('#wTxt', el).addEventListener('input', e => { ok.disabled = e.target.value.trim() !== '삭제'; });
-        ok.onclick = async () => { close(); this.wiped = true; await this.db.remove('rooms/' + this.code); LS.del('auction.host'); toast('모든 데이터를 삭제했어요 🧹', 'info', 4000); App.landing(); };
+        ok.onclick = async () => { close(); this.wiped = true; await this.db.remove('rooms/' + this.code); LS.del('auction.host'); LS.del('auction.hostLive'); await this.db.remove('roomIndex/' + this.code).catch(() => { }); toast('모든 데이터를 삭제했어요 🧹', 'info', 4000); App.landing(); };
       }
     });
   }
@@ -2789,10 +2844,20 @@ class StudentView {
     this._ck = e => { if (e.target.closest('[data-sact=menu]')) this.openMenu(); if (e.target.closest('[data-sact=back]')) this.leaveSeat(); };
     this.root.addEventListener('click', this._ck);
     this.store = new Store(this.db, this.code, (S, err) => this.onState(S, err));
-    this.timer = setInterval(() => { const r = this.stage.tick(); if (r && r.changed && r.n > 0 && r.n <= 9 && this.soundOn()) Sfx.tick(r.n); }, 100);
+    this.timer = setInterval(() => { const r = this.stage.tick(); if (r && r.changed && r.n > 0 && r.n <= 9 && this.soundOn()) Sfx.tick(r.n); this.backup(); }, 100);
+    if (!this.preview) { ConnWatch.start(this.db); this._cw = () => { const S = this.S, st = S && S.students && S.students[this.sid]; if (st) this.updateButtons(S, st, settingsOf(S)); }; ConnWatch.subs.push(this._cw); }
+  }
+  // 교사 화면이 꺼지거나 절전이어도 경매가 멈추지 않게: 끝난 지 몇 초가 지나도 마무리가 안 됐으면 학생 화면이 대신 마무리 (번호마다 시간을 조금씩 다르게)
+  backup() {
+    if (this.preview || this.fin) return; const S = this.S, a = S && S.auction; if (!a) return;
+    const now = this.db.now(), st = S.students && S.students[this.sid], wait = 4000 + ((st ? st.num : 0) % 10) * 400, r = a.result;
+    let job = null;
+    if (a.status === 'counting' && (a.endsAt || 0) + wait < now) job = () => finalizeAuction(this.db, this.code, S);
+    else if ((a.status === 'sold' || a.status === 'unsold') && r && !r.applied && (r.ts || 0) + wait + 1500 < now) job = () => settleAuction(this.db, this.code, S, r);
+    if (!job) return; this.fin = true; job().catch(e => console.warn('backup', e)).finally(() => setTimeout(() => { this.fin = false; }, 3000));
   }
   destroy() {
-    clearInterval(this.timer); clearTimeout(this.bannerT); this.store && this.store.stop();
+    clearInterval(this.timer); clearTimeout(this.bannerT); ConnWatch.subs = ConnWatch.subs.filter(f => f !== this._cw); this.store && this.store.stop();
     const b = $('#sBtns', this.root); b && b.removeEventListener('pointerdown', this._pd); this.root.removeEventListener('click', this._ck); this.root.innerHTML = '';
   }
   showEnd(title, msg, back) {
@@ -2844,10 +2909,10 @@ class StudentView {
     const can = canBid(S, this.sid); let afford = false;
     $$('button.bid', box).forEach((b, i) => {
       const x = list[i]; b.children[0].textContent = x.lab; b.children[1].textContent = `→ ${x.amt}`; b.dataset.amt = x.amt;
-      const ok = can.ok && x.amt <= (st.coins || 0); b.disabled = !ok; if (ok) afford = true;
+      const ok = can.ok && !ConnWatch.offline && x.amt <= (st.coins || 0); b.disabled = !ok; if (ok) afford = true;
     });
     const msg = $('#sMsg', this.root);
-    msg.textContent = !can.ok ? can.why : (!afford ? `😢 ${set.currency}이(가) 부족해서 더 올릴 수 없어요` : '버튼을 눌러 입찰하세요!');
+    msg.textContent = ConnWatch.offline ? '📡 연결이 끊겨서 잠시 입찰할 수 없어요' : !can.ok ? can.why : (!afford ? `😢 ${set.currency}이(가) 부족해서 더 올릴 수 없어요` : '버튼을 눌러 입찰하세요!');
     msg.dataset.k = !can.ok ? (can.done ? 'done' : can.top ? 'top' : 'wait') : (!afford ? 'poor' : 'go');
   }
   async placeBid(amt) {
@@ -2879,13 +2944,13 @@ class SeatPicker {
   constructor({ db, code, token }) { this.db = db; this.code = code; this.token = token; this.store = null; }
   mount() {
     const root = this.root = $('#app');
-    root.innerHTML = `<div class="center-wrap"><div class="card seatcard"><h2>🧑‍🎓 내 번호를 눌러 입장하세요</h2><p class="mut small" id="spInfo"></p><div id="spGrid" class="seats"></div><div class="row end"><button data-sp="back">← 처음으로</button></div></div></div>`;
+    root.innerHTML = `<div class="center-wrap"><div class="card seatcard"><h2>🧑‍🎓 내 번호를 눌러 입장하세요</h2><p class="mut small" id="spInfo"></p><div id="spGrid" class="seats"></div><p class="mut small">🔒는 이미 누가 들어온 번호예요. 내 번호인데 잠겨 있다면(다른 기기·브라우저로 다시 들어온 경우) 선생님께 <b>🔓 자리 초기화</b>를 부탁하세요.</p><div class="row end"><button data-sp="back">← 처음으로</button></div></div></div>`;
     this._pd = e => {
       if (e.target.closest('[data-sp=back]')) { App.landing(); return; }
       const b = e.target.closest('button.seat'); if (b && !b.disabled) this.pick(b.dataset.sid);
     };
     root.addEventListener('pointerdown', this._pd);
-    this.store = new Store(this.db, this.code, S => this.render(S));
+    this.store = new Store(this.db, this.code, S => this.render(S)); ConnWatch.start(this.db);
   }
   destroy() { this.store && this.store.stop(); this.root.removeEventListener('pointerdown', this._pd); }
   render(S) {
@@ -3149,6 +3214,7 @@ class Landing {
       if (!code) throw new Error('방 코드를 만들 수 없어요');
       const ph = await hashPin(pin);
       await db.set('rooms/' + code, { meta: { title: title || null, created: Date.now(), pin: ph, anon: false }, settings: { ...DEFAULTS }, auction: { status: 'idle', cur: 0, bids: 0, seq: 0 } });
+      await touchRoom(db, code); sweepRooms(db, code);
       LSj.set('auction.host', { code, pin: ph }); App.enterHost({ db, code, demo: false });
     });
   }
@@ -3158,7 +3224,7 @@ class Landing {
     return this.withDb('확인 중…', async db => {
       const meta = await db.get('rooms/' + code + '/meta'); if (!meta) { toast('그 코드의 방이 없어요', 'err'); return; }
       const ph = await hashPin(pin); if (meta.pin !== ph) { toast('PIN이 달라요', 'err'); return; }
-      LSj.set('auction.host', { code, pin: ph }); App.enterHost({ db, code, demo: false });
+      LSj.set('auction.host', { code, pin: ph }); sweepRooms(db, code); App.enterHost({ db, code, demo: false });
     });
   }
   a_hostResume() {
@@ -3166,7 +3232,7 @@ class Landing {
     return this.withDb('이어서 여는 중…', async db => {
       const meta = await db.get('rooms/' + s.code + '/meta');
       if (!meta || meta.pin !== s.pin) { LS.del('auction.host'); toast('저장된 방을 열 수 없어요. 코드와 PIN으로 열어 주세요', 'err'); App.landing(); return; }
-      App.enterHost({ db, code: s.code, demo: false });
+      sweepRooms(db, s.code); App.enterHost({ db, code: s.code, demo: false });
     });
   }
   a_studentGo() {
@@ -3207,6 +3273,9 @@ const App = {
     if (q.get('demo') === 'student') return this.startDemoStudent();
     if (mode === 'student' && room.length === 4 && FIREBASE_READY) return this.studentEnter(room);
     this.landing({ mode, room });
+    // 교사 화면이 새로고침·절전 복귀로 닫혔다면 같은 방으로 바로 다시 들어가기
+    const live = LS.get('auction.hostLive'), sv = LSj.get('auction.host');
+    if (FIREBASE_READY && mode !== 'student' && live && sv && sv.code === live) setTimeout(() => this.view && this.view.a_hostResume && this.view.a_hostResume(), 50);
   }
 };
 // 화면 아래 고정 도구줄(데모 도크)의 실제 높이를 재서 배우자교실 배지 칸이 가려지지 않게 함
