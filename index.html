@@ -245,6 +245,35 @@ button.peek{background:#ffffff14;border:1px dashed var(--line);padding:.1em .7em
   .stu{padding:.18rem .4rem}.stu button{margin-top:0;padding:0 .4em;font-size:.66rem;line-height:1.15}
 }
 .ranklist.wrapl li{justify-content:space-between}
+/* 학생 태블릿(가로폭 700px 이상): 글자·버튼을 키워 멀리서도 잘 보이게 */
+@media (min-width:700px){
+  body[data-mode=student] .swrap{max-width:860px;gap:14px;padding:14px}
+  body[data-mode=student] .s-top{padding:.7rem 1.1rem}
+  body[data-mode=student] .s-top small{font-size:1.05rem}
+  body[data-mode=student] .s-top .s-me,body[data-mode=student] .s-top b:first-child{font-size:1.35rem}
+  body[data-mode=student] .s-stat{padding:.35rem 1.1rem}
+  body[data-mode=student] .s-stat .lbl{font-size:.95rem}
+  body[data-mode=student] .s-stat b{font-size:2rem}
+  body[data-mode=student] .st-no,body[data-mode=student] .st-badge{font-size:1.2rem}
+  body[data-mode=student] .st-price .lbl{font-size:1.2rem}
+  body[data-mode=student] .st-top{font-size:1.5rem}
+  body[data-mode=student] .st-hint{font-size:1.25rem}
+  body[data-mode=student] .st-log{font-size:1.25rem;gap:5px}
+  body[data-mode=student] .st-log li{padding:.3rem .9rem}
+  body[data-mode=student] .st-log li:nth-child(n+4){display:flex}
+  body[data-mode=student] .bid{min-height:112px}
+  body[data-mode=student] .bid .bl{font-size:2.8rem}
+  body[data-mode=student] .bid .ba{font-size:1.25rem}
+  body[data-mode=student] .s-msg{font-size:1.45rem;margin-top:10px}
+  body[data-mode=student] .seat{min-height:104px}
+  body[data-mode=student] .seat b{font-size:2.1rem}
+  body[data-mode=student] .seat span{font-size:1.2rem}
+  body[data-mode=student] .mut.small{font-size:1.1rem}
+}
+@media (min-width:700px) and (max-height:860px){
+  body[data-mode=student] .st-log li:nth-child(n+4){display:none}
+  body[data-mode=student] .bid{min-height:96px}
+}
 </style>
 </head>
 <body>
