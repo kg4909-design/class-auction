@@ -10,12 +10,13 @@
 - 학생 명단을 붙여 넣거나 명렬표 파일(PDF·한글·텍스트)을 불러오면 번호와 이름이 자동으로 만들어집니다.
 - 선생님 화면에 학생 접속 QR이 있어 태블릿·휴대폰 카메라로 바로 입장합니다.
 - 선생님은 TV·큰 화면, 학생은 태블릿·휴대폰으로 참여합니다.
-- 실시간 연결은 Firebase Realtime Database를 사용합니다. `index.html` 위쪽의 `FIREBASE_CONFIG`에 값을 넣어야 여러 기기가 연결됩니다. (비워 두면 연습용 데모 모드만 동작)
+- 실시간 연결은 Cloudflare 서버를 사용합니다. (서버에 닿지 않으면 연습용 [로컬 데모]만 동작)
 
 만든이: 배우자교실
 
 ## 실시간 서버 (Cloudflare)
 동시 접속 제한 없이 쓰려고 방마다 Cloudflare Durable Object 가 경매를 들고 있는 구조입니다(`server/` 폴더).
 - 배포: 저장소 Settings → Secrets 에 `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` 를 등록한 뒤 Actions 탭 → **Deploy server** → Run workflow.
-- 서버 주소: `https://class-auction-rt.kimsky4409.workers.dev` (`index.html` 의 `CF_URL`). 서버가 없거나 닿지 않으면 앱이 자동으로 Firebase(옛 방식)로 동작합니다.
+- 서버 주소: `https://class-auction-rt.kimsky4409.workers.dev` (`index.html` 의 `CF_URL`). Firebase 는 더 이상 쓰지 않습니다.
+- 보안: 교사 PIN 열쇠는 서버 데이터 밖에 보관되고, 학생은 입찰·자리 선택·마감 요청만 할 수 있습니다. 입찰(코인 한도 포함)은 서버가 직접 검사하고, 다른 학생의 코인과 공개 전 블라인드 물품 이름은 학생 화면으로 보내지 않습니다. 방은 마지막 사용 7일 뒤 자동 삭제됩니다.
 - 방 데이터는 7일 동안 변화가 없으면 서버가 스스로 지웁니다.

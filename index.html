@@ -48,11 +48,11 @@ button.wide{width:100%;margin-top:.6rem;padding:.85em}
 .or{text-align:center;color:var(--mut);font-size:.8rem;margin:.8rem 0 .2rem}
 .warn-box{background:#ffa23f22;border:1px solid #ffa23f66;border-radius:12px;padding:.6rem .8rem;font-size:.85rem}
 .center-wrap{min-height:100dvh;display:grid;place-items:center;padding:16px}
-#toasts{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:300;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:min(92vw,520px)}
+#toasts{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:300;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:min(92vw,520px)}
 .toast{background:#0c0a2acc;backdrop-filter:blur(8px);border:1px solid var(--line);padding:.7rem 1.1rem;border-radius:14px;font-weight:600;animation:tin .25s;box-shadow:0 8px 30px #0008;text-align:center}
 .toast.err{border-color:var(--red);background:#3a0f1fee}.toast.out{opacity:0;transition:opacity .3s}
 @keyframes tin{from{transform:translateY(-14px);opacity:0}}
-#fx{position:fixed;inset:0;pointer-events:none;z-index:250}
+#fx{position:fixed;inset:0;pointer-events:none;z-index:2000}
 .modal-back{position:fixed;inset:0;background:#05041acc;display:grid;place-items:center;z-index:200;padding:12px}
 .modal{background:linear-gradient(180deg,#2a2766,#201d55);border:1px solid var(--line);border-radius:24px;padding:1.3rem 1.4rem;width:min(520px,100%);max-height:90vh;overflow:auto;position:relative;box-shadow:0 20px 60px #000a}
 .modal.wide{width:min(780px,100%)}
@@ -226,6 +226,25 @@ button.peek{background:#ffffff14;border:1px dashed var(--line);padding:.1em .7em
 .chip.bk .bkx{position:absolute;top:.2rem;right:.25rem;width:1.5rem;height:1.5rem;padding:0;line-height:1;border-radius:50%;font-size:.8rem;background:transparent;border:0;color:inherit;opacity:.65}
 .chip.bk .bkx:hover{opacity:1;background:rgba(255,255,255,.15)}
 #rSaveName{margin-top:.3rem}
+.notice{max-width:760px;margin:16px auto 0;background:#ffffff0d;border:1px solid #ffffff22;border-radius:12px;padding:.6rem .9rem;font-size:.85rem;line-height:1.5;color:var(--mut)}
+.notice ul{margin:.3rem 0 0;padding-left:1.1rem}.notice b{color:var(--fg,inherit)}
+/* 큰 TV(1920×1080) 전광판: 물건·가격·카운트다운을 더 크게 */
+@media (min-width:1700px){
+  body[data-mode=host] .stage{min-height:min(64vh,700px)}
+  body[data-mode=host] .st-body{min-height:min(48vh,520px)}
+  body[data-mode=host] .st-emoji{font-size:clamp(8rem,10vw,14rem)}
+  body[data-mode=host] .st-name{font-size:clamp(2.6rem,3.4vw,4.6rem)}
+  body[data-mode=host] .st-hint{font-size:clamp(1.3rem,1.6vw,2.2rem)}
+  body[data-mode=host] .st-cur b{font-size:clamp(7rem,9vw,12rem)}
+  body[data-mode=host] .st-top{font-size:clamp(1.8rem,2.2vw,3rem)}
+  body[data-mode=host] .st-cd{font-size:clamp(10rem,14vw,20rem)}
+  body[data-mode=host] .st-log{font-size:1.15rem}
+}
+/* 노트북(1366×768): 학생 목록이 잘리지 않게 칸을 촘촘하게 */
+@media (max-height:820px) and (min-width:1000px){
+  .stu{padding:.18rem .4rem}.stu button{margin-top:0;padding:0 .4em;font-size:.66rem;line-height:1.15}
+}
+.ranklist.wrapl li{justify-content:space-between}
 </style>
 </head>
 <body>
@@ -1694,26 +1713,8 @@ const QRCode=__r('index');return{make(text){const L=__r('QRErrorCorrectLevel');c
 })();
 'use strict';
 /* =====================================================================
-   ① 여기만 고치면 됩니다 — Firebase 설정
-   ---------------------------------------------------------------------
-   Firebase 콘솔 → ⚙️ 프로젝트 설정 → "내 앱"(</> 웹 앱) → firebaseConfig 를 복사해서
-   아래 FIREBASE_CONFIG 중괄호 안의 값을 그대로 바꿔 넣으세요.
-   ※ databaseURL 이 꼭 있어야 합니다. (Realtime Database 를 만들면 나오는 주소)
-   ※ 비워 두면 [로컬 데모 모드]만 사용할 수 있습니다. (이 파일 하나만 열어도 체험 가능)
+   실시간 서버: Cloudflare Worker (아래 CF_URL). 비워 두면 [로컬 데모]만 쓸 수 있어요.
 ===================================================================== */
-const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyB9Zm9Kd-8Qd9tmKhduSsaXqPQJmIdekhk",
-  authDomain: "class-auction-7b0a7.firebaseapp.com",
-  databaseURL: "https://class-auction-7b0a7-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "class-auction-7b0a7",
-  storageBucket: "class-auction-7b0a7.firebasestorage.app",
-  messagingSenderId: "363101169016",
-  appId: "1:363101169016:web:8203f9d55300d348a4948d"
-};
-/* ===================================================================== */
-
-const FB_SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
-const FIREBASE_READY = !!FIREBASE_CONFIG.databaseURL;
 
 /* ---------------------------- 유틸 ---------------------------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -1813,11 +1814,11 @@ const FX = {
 };
 
 /* =====================================================================
-   DB 계층 — Firebase 와 로컬 데모(Mock)가 같은 인터페이스를 씁니다.
+   DB 계층 — Cloudflare(CfDB)와 로컬 데모(Mock)가 같은 인터페이스를 씁니다.
    watch(path,cb) / get / set / update(map) / remove / txn(path,fn) / now()
 ===================================================================== */
 function normalizeVal(v, path = '/') {
-  // Firebase 와 같은 규칙: undefined 는 에러, null 은 "없음", 빈 객체는 "없음"
+  // 규칙: undefined 는 에러, null 은 "없음", 빈 객체는 "없음"
   if (v === undefined) throw new Error('undefined 값은 저장할 수 없어요: ' + path);
   if (v === null) return null;
   if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('숫자가 아닌 값: ' + path);
@@ -1877,32 +1878,7 @@ class MockDB {
   }
 }
 
-class FbDB {
-  constructor(m, db) {
-    this.kind = 'firebase'; this.m = m; this.db = db; this.offset = 0;
-    m.onValue(m.ref(db, '.info/serverTimeOffset'), s => { this.offset = s.val() || 0; });
-  }
-  now() { return Date.now() + this.offset; }
-  onConnection(cb) { return this.m.onValue(this.m.ref(this.db, '.info/connected'), s => cb(!!s.val())); }
-  watch(path, cb) { return this.m.onValue(this.m.ref(this.db, path), s => cb(s.val()), err => { console.error(err); cb(undefined, err); }); }
-  async get(path) { const s = await this.m.get(this.m.ref(this.db, path)); return s.val(); }
-  async set(path, v) { await this.m.set(this.m.ref(this.db, path), normalizeVal(v, path)); }
-  async update(map) { const o = {}; for (const [p, v] of Object.entries(map)) o[p] = normalizeVal(v, p); await this.m.update(this.m.ref(this.db), o); }
-  async remove(path) { await this.m.remove(this.m.ref(this.db, path)); }
-  async txn(path, fn) {
-    const r = await this.m.runTransaction(this.m.ref(this.db, path), cur => {
-      const res = fn(cur === undefined ? null : cur);
-      return res === undefined ? undefined : normalizeVal(res, path);
-    });
-    return { committed: r.committed, value: r.snapshot.val() };
-  }
-}
-
-/* ---------------------------------------------------------------------
-   CfDB — Cloudflare(Durable Object) 실시간 서버용. 방 하나 = 연결 하나.
-   서버가 방 전체를 들고 있고, 바뀐 부분만 모두에게 보내줍니다(동시 접속 제한 걱정 없음).
-   ------------------------------------------------------------------- */
-const CF_URL = 'https://class-auction-rt.kimsky4409.workers.dev';   // 비워 두면 Firebase 만 사용
+const CF_URL = 'https://class-auction-rt.kimsky4409.workers.dev';
 const CF_READY = !!CF_URL;
 const cfClone = v => v == null ? null : JSON.parse(JSON.stringify(v));
 const cfParts = p => String(p == null ? '' : p).split('/').filter(Boolean);
@@ -1921,18 +1897,18 @@ class CfConn {
   constructor(db, code) {
     this.db = db; this.code = code; this.ws = null; this.open = false; this.ready = false; this.closed = false;
     this.tree = {}; this.watchers = []; this.pend = new Map(); this.seq = 0; this.retry = 0; this.lastRx = 0; this.lastUse = Date.now();
-    this.waiters = []; this.notifyT = null; this.rtts = [];
+    this.waiters = []; this.notifyT = null; this.rtts = []; this.hostAuthed = false;
     this.beat = setInterval(() => this.heartbeat(), 15000);
     this.connect();
   }
-  url() { return CF_URL.replace(/^http/, 'ws') + '/ws?s=' + encodeURIComponent(this.code); }
+  url() { return CF_URL.replace(/^http/, 'ws') + '/ws?s=' + encodeURIComponent(this.code) + '&t=' + encodeURIComponent(this.db.token); }
   connect() {
     if (this.closed || this.ws) return;
     let ws; try { ws = new WebSocket(this.url()); } catch (e) { return this.later(); }
     this.ws = ws;
     ws.onopen = () => { if (this.ws !== ws) return; this.open = true; this.lastRx = Date.now(); this.db.emitConn(); };
     ws.onmessage = ev => { if (this.ws !== ws) return; this.lastRx = Date.now(); if (ev.data === 'pong') return; let m; try { m = JSON.parse(ev.data); } catch (e) { return; } this.onMsg(m); };
-    ws.onclose = () => { if (this.ws !== ws) return; this.ws = null; this.open = false; this.ready = false; this.rejectAll('연결이 끊겼어요'); this.db.emitConn(); this.later(); };
+    ws.onclose = () => { if (this.ws !== ws) return; this.ws = null; this.open = false; this.ready = false; this.hostAuthed = false; this.rejectAll('연결이 끊겼어요'); this.db.emitConn(); this.later(); };
     ws.onerror = () => { };
   }
   later() { if (this.closed) return; const d = Math.min(8000, 700 * Math.pow(2, this.retry++)) + Math.random() * 400; setTimeout(() => this.connect(), d); }
@@ -1944,10 +1920,12 @@ class CfConn {
   }
   onMsg(m) {
     if (m.t === 'hello') { this.noteTime(m.now, 0); return; }
-    if (m.t === 'snap') { this.tree = (m.tree && typeof m.tree === 'object') ? m.tree : {}; const first = !this.ready; this.ready = true; this.retry = 0; this.waiters.splice(0).forEach(f => f()); this.db.emitConn(); this.notify(true); if (first) this.timeSync(); return; }
+    if (m.t === 'snap') { this.tree = (m.tree && typeof m.tree === 'object') ? m.tree : {}; const first = !this.ready; this.ready = true; this.retry = 0; this.reauth(); this.waiters.splice(0).forEach(f => f()); this.db.emitConn(); this.notify(true); if (first) this.timeSync(); return; }   // reauth 를 먼저: 인증 요청이 다른 요청보다 앞서 나감
     if (m.t === 'd') { for (const [p, v] of m.ch) this.tree = cfSet(this.tree, cfParts(p), v); this.notify(false, m.ch.map(c => cfParts(c[0]))); return; }
     if (m.t === 'ack') { const p = this.pend.get(m.i); if (p) { this.pend.delete(m.i); p.res(m); } }
   }
+  // 끊겼다 다시 붙으면(교사) 저장해 둔 PIN 열쇠로 자동 재인증
+  reauth() { const key = this.db.hostKeys.get(this.code); if (!key || this.hostAuthed) return; this.hostAuthed = true; this.rpc({ op: 'auth', key }).then(a => { if (!a.ok) this.hostAuthed = false; }).catch(() => { this.hostAuthed = false; }); }
   noteTime(srv, rtt) { const off = srv + rtt / 2 - Date.now(); this.rtts.push({ rtt, off }); if (this.rtts.length > 6) this.rtts.shift(); this.db.offset = this.rtts.reduce((a, b) => b.rtt < a.rtt ? b : a).off; }
   async timeSync() { for (let k = 0; k < 3 && this.open; k++) { const t0 = Date.now(); try { const r = await this.rpc({ op: 'time' }); this.noteTime(r.now, Date.now() - t0); } catch (e) { return; } await sleep(250); } }
   // 보는 사람(watcher)들에게 알림. 바뀐 경로와 겹치는 것만.
@@ -1989,7 +1967,7 @@ class CfConn {
 
 class CfDB {
   constructor() {
-    this.kind = 'cloudflare'; this.offset = 0; this.conns = new Map(); this.lis = []; this.last = true;
+    this.kind = 'cloudflare'; this.token = deviceToken(); this.hostKeys = new Map(); this.offset = 0; this.conns = new Map(); this.lis = []; this.last = true;
     const poke = () => this.conns.forEach(c => c.poke());
     window.addEventListener('online', poke);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poke(); });
@@ -2010,6 +1988,16 @@ class CfDB {
   }
   async set(path, v) { return this.update({ [path]: v }); }
   async remove(path) { return this.update({ [path]: null }); }
+  // ----- 권한: 교사 열쇠(PIN 해시)로 인증, 학생은 입찰·마감만 서버에 요청 -----
+  async _host(code, msg) {
+    const c = this.conn(code); c.hostAuthed = true; this.hostKeys.set(code, msg.key);
+    try { const a = await c.rpc(msg); if (!a.ok) { this.hostKeys.delete(code); c.hostAuthed = false; } return a; }
+    catch (e) { this.hostKeys.delete(code); c.hostAuthed = false; throw e; }
+  }
+  auth(code, key) { return this._host(code, { op: 'auth', key }); }
+  createRoom(code, key, tree) { return this._host(code, { op: 'create', key, tree: normalizeVal(tree, 'rooms/' + code) }); }
+  async bid(code, amt) { const a = await this.conn(code).rpc({ op: 'bid', amt }); return !!(a.ok && a.committed); }
+  async finalize(code) { await this.conn(code).rpc({ op: 'finalize' }); }
   async txn(path, fn) {
     const r = this.route(path); if (!r) return { committed: false, value: null };
     await r.c.waitReady(); const parts = cfParts(r.rel);
@@ -2025,33 +2013,17 @@ class CfDB {
   }
 }
 
-let _fb = null, _mock = null;
-async function getFb() {
-  if (_fb) return _fb;
-  if (!FIREBASE_READY) throw new Error('Firebase 설정(FIREBASE_CONFIG)이 비어 있어요');
-  const [appM, dbM] = await Promise.all([import(FB_SDK + 'firebase-app.js'), import(FB_SDK + 'firebase-database.js')]);
-  const app = appM.initializeApp(FIREBASE_CONFIG);
-  _fb = new FbDB(dbM, dbM.getDatabase(app));
-  return _fb;
-}
-// 온라인 DB 고르기: Cloudflare 서버가 살아 있으면 그쪽, 아니면 Firebase(옛 방식)
-const ONLINE_READY = FIREBASE_READY || CF_READY;
-let _cf = null, _cfTried = false;
+let _mock = null, _cf = null;
+const ONLINE_READY = CF_READY;
 async function getDb() {
   if (_cf) return _cf;
-  if (CF_READY && !_cfTried) {
-    const forced = /[?&]db=fb\b/.test(location.search);
-    if (!forced) {
-      try {
-        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
-        const r = await fetch(CF_URL + '/health', { signal: ctl.signal, cache: 'no-store' }); clearTimeout(t);
-        if (r.ok) { _cf = new CfDB(); return _cf; }
-      } catch (e) { console.warn('Cloudflare 서버에 닿지 않아요', e); }
-    }
-    if (!FIREBASE_READY) throw new Error('서버에 연결하지 못했어요');
-    _cfTried = true;
-  }
-  return getFb();
+  if (!CF_READY) throw new Error('서버 주소(CF_URL)가 비어 있어요');
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+    const r = await fetch(CF_URL + '/health', { signal: ctl.signal, cache: 'no-store' }); clearTimeout(t);
+    if (r.ok) { _cf = new CfDB(); return _cf; }
+  } catch (e) { console.warn('서버에 닿지 않아요', e); }
+  throw new Error('서버에 연결하지 못했어요');
 }
 function getMock() { return _mock || (_mock = new MockDB(true)); }
 
@@ -2115,6 +2087,8 @@ function canBid(S, sid) {
 
 async function doBid(db, code, S, sid, amt) {
   const set = settingsOf(S), label = labelById(S, sid), now = db.now();
+  const me = S && S.students && S.students[sid]; if (me && amt > (me.coins || 0)) return false;   // 가진 코인보다 높게는 입찰 불가
+  if (db.bid) return db.bid(code, amt);                                                          // 온라인: 서버가 다시 검사
   const r = await db.txn(`rooms/${code}/auction`, a => {
     if (a == null) return a;
     if (!(a.status === 'open' || a.status === 'counting')) return;
@@ -2136,6 +2110,7 @@ async function doBid(db, code, S, sid, amt) {
    · finalizeAuction: 트랜잭션이라 여러 화면이 동시에 불러도 한 번만 결정됨
    · settleAuction: 학생 문서에 applySeq(처리한 판매 번호)를 남겨서 여러 화면이 동시에 불러도 코인이 두 번 빠지지 않음 */
 async function finalizeAuction(db, code, S) {
+  if (db.finalize) return db.finalize(code);       // 온라인: 서버가 낙찰·코인 정산까지 한 번에 처리
   const now = db.now();
   await db.txn(`rooms/${code}/auction`, a => {
     if (a == null || a.status !== 'counting' || (a.endsAt || 0) > now) return undefined;
@@ -2147,6 +2122,7 @@ async function finalizeAuction(db, code, S) {
   });
 }
 async function settleAuction(db, code, S, res) {
+  if (res.applied) return;
   const P = p => `rooms/${code}/${p}`, set = settingsOf(S), it = (S.items || {})[res.itemId], upd = {};
   if (res.kind === 'sold') {
     await db.txn(P('students/' + res.winnerId), st => {
@@ -2162,21 +2138,8 @@ async function settleAuction(db, code, S, res) {
   await db.update(upd);
 }
 
-/* ---------- 방 관리: 사용 기록(roomIndex)과 오래된 방 자동 정리 ---------- */
-const ROOM_KEEP_DAYS = 7, ROOM_KEEP_MS = ROOM_KEEP_DAYS * 86400000;
-async function touchRoom(db, code) { try { await db.set('roomIndex/' + code, db.now()); } catch (e) { console.warn('roomIndex', e); } }
-async function sweepRooms(db, skipCode) {
-  try {
-    const last = int(LS.get('auction.sweepAt'), 0); if (Date.now() - last < 30 * 60000) return 0; LS.set('auction.sweepAt', String(Date.now()));
-    const idx = (await db.get('roomIndex')) || {}, cutoff = db.now() - ROOM_KEEP_MS; let n = 0;
-    for (const [code, ts] of Object.entries(idx)) {
-      if (n >= 10) break; if (code === skipCode || typeof ts !== 'number' || ts > cutoff) continue;
-      await db.remove('rooms/' + code); await db.remove('roomIndex/' + code); n++;
-    }
-    return n;
-  } catch (e) { console.warn('sweep', e); return 0; }
-}
-
+/* ---------- 방 관리: 마지막 사용 7일 뒤 서버가 방을 자동 삭제(서버 쪽 알람) ---------- */
+const ROOM_KEEP_DAYS = 7;
 function parseItems(text) {
   const out = []; const bw = ['true', 't', 'o', 'y', 'yes', '블라인드', 'blind', '1', 'ㅇ'];
   for (const raw of String(text || '').split(/\r?\n/)) {
@@ -2473,7 +2436,7 @@ class HostView {
     this.store = new Store(this.db, this.code, (S, err) => this.onState(S, err));
     this.timer = setInterval(() => this.tick(), 100);
     ConnWatch.start(this.db);
-    if (!this.demo) { LS.set('auction.hostLive', this.code); touchRoom(this.db, this.code); this.beat = setInterval(() => touchRoom(this.db, this.code), 180000); }
+    if (!this.demo) { LS.set('auction.hostLive', this.code); }
   }
   destroy() {
     clearInterval(this.timer); clearInterval(this.beat); this.stopBots(); this.closePreview();
@@ -2543,8 +2506,8 @@ class HostView {
       case 'open': h = B('countdown', `⏱ ${set.countdownSec}초 타이머 시작`, 'hot big') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break; // 예전 방 호환
       case 'counting': h = B('hammer', '🔨 지금 낙찰', 'hot big') + up + B('plus5', '⏱ +5초') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
       case 'paused': h = B('resume', '▶ 재개', 'primary big') + up + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
-      case 'sold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + inc + peek + B('undo', '↩ 낙찰 취소', 'ghost') + B('pick', '📋 물품 고르기'); break;
-      case 'unsold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + inc + peek + B('requeue', '🔁 이 물품 다시 올리기') + B('pick', '📋 물품 고르기'); break;
+      case 'sold': h = (left ? B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') : B('wrap', '🏁 경매 마무리 보기', 'primary big')) + inc + peek + B('undo', '↩ 낙찰 취소', 'ghost') + B('pick', '📋 물품 고르기'); break;
+      case 'unsold': h = (left ? B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') : B('wrap', '🏁 경매 마무리 보기', 'primary big')) + inc + peek + B('requeue', '🔁 이 물품 다시 올리기') + B('pick', '📋 물품 고르기'); break;
       default: h = B('loadNext', `▶ 첫 물품 불러오기 (${left}개 대기)`, 'primary big') + inc + B('pick', '📋 물품 고르기');
     }
     $('#hCtl', this.root).innerHTML = h;
@@ -2650,6 +2613,20 @@ class HostView {
       [this.P('auction')]: { itemId: id, status: 'ready', cur: it.start || 0, bids: 0, seq: (a.seq || 0) + 1, revealed: !it.blind || !!it.revealed },
       [this.P('items/' + id + '/status')]: 'ready'
     });
+  }
+  // 마지막 물품까지 끝나면: 낙찰 결과 한눈에 보기(TV에 띄워 함께 마무리)
+  a_wrap() {
+    const S = this.S, set = settingsOf(S), cur = esc(set.currency), its = itemsOf(S), sts = studentsOf(S);
+    const spent = {}; its.filter(i => i.status === 'sold' && i.winner).forEach(i => { spent[i.winner] = (spent[i.winner] || 0) + (i.price || 0); });
+    const winners = sts.filter(s => (s.wins || 0) > 0).sort((a, b) => (b.wins || 0) - (a.wins || 0) || (spent[b.id] || 0) - (spent[a.id] || 0));
+    const none = sts.filter(s => !(s.wins || 0)).length, sold = its.filter(i => i.status === 'sold'), uns = its.filter(i => i.status !== 'sold');
+    const rows = sold.map(i => { const w = S.students && S.students[i.winner]; return `<li><span>${esc(i.name)}</span><b>${esc(labelOf(S, w))} · ${i.price || 0}${cur}</b></li>`; }).join('');
+    openModal(`<h3 style="text-align:center">🏁 경매 마무리</h3>
+      <p class="mut small" style="text-align:center">물품 ${its.length}개 중 <b>${sold.length}개 낙찰</b>${uns.length ? ` · ${uns.length}개 유찰/남음` : ''} · 낙찰받은 친구 ${winners.length}명${none ? ` · 아직 못 받은 친구 ${none}명` : ''}</p>
+      <ol class="ranklist wrapl">${rows || '<li>낙찰된 물품이 없어요</li>'}</ol>
+      ${uns.length ? `<p class="mut small">남은 물품: ${uns.map(i => esc(i.name)).join(', ')}</p>` : ''}
+      <div class="row end"><button data-act2="csv">📥 결과 CSV</button><button class="btn-primary" data-close>닫기</button></div>`,
+      { wide: true, onMount: (el, close) => { el.addEventListener('click', e => { if (e.target.closest('[data-act2=csv]')) this.a_csv(); }); } });
   }
   async a_loadNext() {
     const S = this.S, a = S.auction || {}; const next = itemsOf(S).find(i => i.status === 'ready' && i.id !== a.itemId);
@@ -3389,7 +3366,7 @@ class Landing {
       <div class="land-grid">
         <section class="card ${o.mode === 'host' ? 'hl' : ''}">
           <h2>👩‍🏫 교사 (TV 전광판)</h2>
-          ${fb ? '' : '<p class="warn-box">Firebase 설정이 비어 있어요. 코드 맨 위 <code>FIREBASE_CONFIG</code>를 채우면 켜져요. 지금은 오른쪽 <b>로컬 데모</b>로 먼저 체험하세요.</p>'}
+          ${fb ? '' : '<p class="warn-box">실시간 서버 주소가 비어 있어요. 지금은 오른쪽 <b>로컬 데모</b>로 먼저 체험하세요.</p>'}
           ${saved && fb ? `<div id="lResume" hidden><button class="btn-primary wide" data-act="hostResume">▶ 이어하기 (방 ${esc(saved.code)})</button><div class="or">또는</div></div>` : ''}
           <label>방 제목 (선택)</label><input id="lHTitle" maxlength="30" placeholder="예: 5학년 3반 연말 경매" ${dis}>
           <label>교사 PIN (4자리 이상 · 방을 열 때 필요)</label><input id="lHPin" type="password" inputmode="numeric" maxlength="12" placeholder="••••" ${dis}>
@@ -3410,6 +3387,14 @@ class Landing {
           <p class="mut small">인터넷 연결 없이 이 기기 안에서 전부 체험할 수 있어요. 샘플 학생 24명·물품 8개가 미리 들어 있고, 화면 아래 도구로 <b>학생 태블릿 화면 미리보기</b>와 <b>가상 학생 자동 입찰</b>도 쓸 수 있어요.</p>
           <button class="btn-gold wide" data-act="demo">▶ 데모 시작</button>
         </section>
+      </div>
+      <div class="notice">
+        <b>📌 알아 두세요</b>
+        <ul>
+          <li>경매방은 <b>마지막으로 쓴 지 7일이 지나면 서버에서 자동으로 삭제</b>돼요. 끝나면 [설정·종료]에서 바로 지워도 돼요.</li>
+          <li>학생 이름은 외부 서버(Cloudflare)에 잠시 저장돼요. <b>실명이 걱정되면 방 설정에서 익명 모드(번호만 표시)</b>를 켜거나 별명을 쓰세요.</li>
+          <li>명렬표와 코인 기록은 서버가 아니라 <b>선생님 브라우저</b>에만 저장돼요. 브라우저 기록을 지우면 사라져요.</li>
+        </ul>
       </div>
       <p class="foot">교실 사용 후에는 [설정·종료]에서 데이터를 영구 삭제하세요.</p>
     </div>`;
@@ -3434,30 +3419,31 @@ class Landing {
     const pin = $('#lHPin', this.root).value.trim(), title = $('#lHTitle', this.root).value.trim();
     if (pin.length < 4) { toast('PIN을 4자리 이상으로 정해 주세요', 'err'); return; }
     return this.withDb('방을 만드는 중…', async db => {
-      let code = null;
-      for (let i = 0; i < 10 && !code; i++) { const c = genCode(); if (!(await db.get('rooms/' + c + '/meta'))) code = c; }
+      const ph = await hashPin(pin); let code = null;
+      for (let i = 0; i < 10 && !code; i++) {
+        const c = genCode();
+        const a = await db.createRoom(c, ph, { meta: { title: title || null, created: Date.now(), anon: false }, settings: { ...DEFAULTS }, auction: { status: 'idle', cur: 0, bids: 0, seq: 0 } });
+        if (a.ok) code = c; else if (a.err !== 'exists') throw new Error(a.err || '방을 만들 수 없어요');
+      }
       if (!code) throw new Error('방 코드를 만들 수 없어요');
-      const ph = await hashPin(pin);
-      await db.set('rooms/' + code, { meta: { title: title || null, created: Date.now(), pin: ph, anon: false }, settings: { ...DEFAULTS }, auction: { status: 'idle', cur: 0, bids: 0, seq: 0 } });
-      await touchRoom(db, code); sweepRooms(db, code);
       LSj.set('auction.host', { code, pin: ph }); App.enterHost({ db, code, demo: false });
     });
   }
+  authMsg(a) { return a.err === 'locked' ? '실패가 너무 많아요. 1분 뒤에 다시 해 주세요' : a.err === 'no_room' ? '그 코드의 방이 없어요' : 'PIN이 달라요'; }
   a_hostOpen() {
     const code = $('#lHCode', this.root).value.trim().toUpperCase(), pin = $('#lHPin', this.root).value.trim();
     if (code.length !== 4) { toast('방 코드 4자리를 입력하세요', 'err'); return; } if (pin.length < 4) { toast('PIN을 입력하세요', 'err'); return; }
     return this.withDb('확인 중…', async db => {
-      const meta = await db.get('rooms/' + code + '/meta'); if (!meta) { toast('그 코드의 방이 없어요', 'err'); return; }
-      const ph = await hashPin(pin); if (meta.pin !== ph) { toast('PIN이 달라요', 'err'); return; }
-      LSj.set('auction.host', { code, pin: ph }); sweepRooms(db, code); App.enterHost({ db, code, demo: false });
+      const ph = await hashPin(pin), a = await db.auth(code, ph); if (!a.ok) { toast(this.authMsg(a), 'err', 4000); return; }
+      LSj.set('auction.host', { code, pin: ph }); App.enterHost({ db, code, demo: false });
     });
   }
   a_hostResume() {
     const s = LSj.get('auction.host'); if (!s) return;
     return this.withDb('이어서 여는 중…', async db => {
-      const meta = await db.get('rooms/' + s.code + '/meta');
-      if (!meta || meta.pin !== s.pin) { LS.del('auction.host'); toast('저장된 방을 열 수 없어요. 코드와 PIN으로 열어 주세요', 'err'); App.landing(); return; }
-      sweepRooms(db, s.code); App.enterHost({ db, code: s.code, demo: false });
+      const a = await db.auth(s.code, s.pin);
+      if (!a.ok) { if (a.err !== 'locked') LS.del('auction.host'); toast(a.err === 'locked' ? this.authMsg(a) : '저장된 방을 열 수 없어요. 코드와 PIN으로 열어 주세요', 'err', 4000); App.landing(); return; }
+      App.enterHost({ db, code: s.code, demo: false });
     });
   }
   a_studentGo() {
