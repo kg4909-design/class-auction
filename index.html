@@ -2477,6 +2477,7 @@ class HostView {
   }
   destroy() {
     clearInterval(this.timer); clearInterval(this.beat); this.stopBots(); this.closePreview();
+    this.saveBook(); clearTimeout(this._bkT); if (this._ph) removeEventListener('pagehide', this._ph);
     this.store && this.store.stop(); this.root && this.root.removeEventListener('click', this._click);
   }
 
@@ -2486,10 +2487,18 @@ class HostView {
     const prev = this.S; this.S = S;
     if (!S) { if (!this.wiped) { toast('경매방이 삭제되었어요', 'err'); App.landing(); } return; }
     this.stage.update(S);
+    if (S.meta && S.meta.bookName) { clearTimeout(this._bkT); this._bkT = setTimeout(() => this.saveBook(), 3000); if (!this._ph) { this._ph = () => this.saveBook(); addEventListener('pagehide', this._ph); } }
     this.renderTop(); this.renderControls(); this.renderSide(); this.renderHint(); this.renderActiveTab();
     if (this.demo) this.renderDock();
     this.sfxOnChange(prev, S);
     this.maybeApply();
+  }
+  // 보관함 자동 갱신: 이 방의 명단·보유 코인을 이 브라우저 보관함에 최신으로 (이미 보관함에 있는 이름만)
+  saveBook() {
+    const S = this.S; if (!S || this.demo) return; const nm = S.meta && S.meta.bookName, sts = studentsOf(S); if (!nm || !sts.length) return;
+    const bk = LSj.get('auction.rosterBook', []), i = bk.findIndex(r => r && r.name === nm); if (i < 0) return;
+    bk[i] = { name: nm, names: sts.map(s => s.name || ''), anon: !!(S.meta && S.meta.anon), coins: sts.map(s => s.coins || 0), saved: Date.now() };
+    LS.set('auction.rosterBook', JSON.stringify(bk));
   }
   sfxOnChange(prev, S) {
     if (!prev) return;
@@ -2607,7 +2616,7 @@ class HostView {
   }
   a_mute() { Sfx.on = !Sfx.on; LS.set('auction.mute', Sfx.on ? '0' : '1'); $('#hMute', this.root).textContent = Sfx.on ? '🔊' : '🔇'; if (Sfx.on) Sfx.bid(); }
   a_fs() { const d = document; if (d.fullscreenElement) d.exitFullscreen(); else d.documentElement.requestFullscreen && d.documentElement.requestFullscreen().catch(() => { }); }
-  a_exit() { LS.del('auction.hostLive'); App.landing(); }
+  a_exit() { this.saveBook(); LS.del('auction.hostLive'); App.landing(); }
   studentUrl() { return location.origin + location.pathname + (this.demo ? '?demo=student' : '?mode=student&room=' + this.code); }
   renderQr() {
     const box = $('#hQr', this.root); if (!box) return;
@@ -2808,23 +2817,26 @@ class HostView {
     const S = this.S, set = settingsOf(S), has = studentsOf(S).length > 0;
     const book = LSj.get('auction.rosterBook', []).filter(r => r && Array.isArray(r.names) && r.names.length);
     openModal(`<h3>👥 학생 명단 만들기</h3>
-      ${book.length ? `<div id="rBook"><label>📚 내 명렬표 보관함 <span class="mut small">(이 기기·브라우저에만 저장돼요)</span></label><div class="chips">${book.map((r, i) => `<span class="chip bk" data-i="${i}"><b>${esc(r.name)}</b><span>${r.names.length}명 · 불러오기</span><button class="bkx" data-i="${i}" title="보관함에서 지우기">✕</button></span>`).join('')}</div></div>` : ''}
+      ${book.length ? `<div id="rBook"><label>📚 내 명렬표 보관함 <span class="mut small">(이 기기·브라우저에만 저장돼요)</span></label><div class="chips">${book.map((r, i) => `<span class="chip bk" data-i="${i}"><b>${esc(r.name)}</b><span>${r.names.length}명${r.coins ? ' · 💰코인 저장됨' : ''} · ${new Date(r.saved || Date.now()).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span><button class="bkx" data-i="${i}" title="보관함에서 지우기">✕</button></span>`).join('')}</div></div>` : ''}
       <div class="seg"><label class="inline"><input type="radio" name="rmode" value="names" checked> 이름 붙여넣기</label><label class="inline"><input type="radio" name="rmode" value="count"> 번호만 N명 (익명)</label></div>
       <div id="rNames"><div class="filebox"><label class="filebtn">📂 명렬표 파일 불러오기 (PDF · 한글 · 텍스트)<input type="file" id="rFile" accept=".pdf,.hwp,.hwpx,.txt,.csv,.tsv" hidden></label><div class="mut small" id="rFileMsg">파일에서 번호와 이름을 찾아 아래에 채워 드려요. 확인하고 고친 뒤 만들기를 누르세요.</div></div><label>이름 목록 — 한 줄에 한 명 (엑셀·한글 명렬표에서 복사해 붙여넣기 · 번호는 위에서부터 자동 1,2,3…)</label><textarea id="rText" placeholder="김하늘&#10;이도윤&#10;…"></textarea><div class="mut small" id="rCnt">0명</div>
         <label class="inline"><input type="checkbox" id="rAnon"> 화면에는 이름 대신 번호만 보이게 (익명 모드)</label>
-        <label class="inline"><input type="checkbox" id="rSave" checked> 📚 이 명렬표를 보관함에 저장 (다음 방에서 한 번에 불러오기)</label><input id="rSaveName" maxlength="20" value="${esc((S.meta && S.meta.title) || '우리반')}" placeholder="보관함 이름"></div>
+        <label class="inline" id="rCarryRow" hidden><input type="checkbox" id="rCarry" checked> 💰 저장해 둔 보유 코인 그대로 이어받기 <span class="mut small" id="rCarryInfo"></span></label>
+        <label class="inline"><input type="checkbox" id="rSave" checked> 📚 이 명렬표와 보유 코인을 보관함에 저장 (이 방이 바뀔 때마다 자동으로 갱신)</label><input id="rSaveName" maxlength="20" value="${esc((S.meta && S.meta.title) || '우리반')}" placeholder="보관함 이름"></div>
       <div id="rCount" hidden><label>학생 수 (23명도 26명도 OK)</label><input id="rN" type="number" min="1" max="80" value="24"></div>
       <label>시작 ${esc(set.currency)}</label><input id="rCoins" type="number" min="0" value="${set.startCoins}">
       <div class="seg" style="margin-top:.6rem"><label class="inline"><input type="radio" name="rhow" value="${has ? 'add' : 'replace'}" checked> ${has ? '기존 명단 뒤에 추가' : '새로 만들기'}</label>${has ? '<label class="inline"><input type="radio" name="rhow" value="replace"> 기존 명단을 지우고 새로 만들기</label>' : ''}</div>
       <div class="row end"><button data-close>취소</button><button class="btn-primary" id="rGo">만들기</button></div>`, {
       onMount: (el, close) => {
+        let carry = null;
         const upCnt = () => { $('#rCnt', el).textContent = parseNames($('#rText', el).value).length + '명'; };
         $('#rText', el).addEventListener('input', upCnt);
         $$('#rBook .chip.bk', el).forEach(c => c.addEventListener('click', async ev => {
           const i = +c.dataset.i, cur = LSj.get('auction.rosterBook', []), r = cur[i]; if (!r) return;
           if (ev.target.closest('.bkx')) { const ok = await confirmModal(`보관함에서 "${r.name}" 명렬표(${r.names.length}명)를 지울까요?`, { ok: '지우기', danger: true, detail: '이 방의 명단에는 영향이 없어요.' }); if (!ok) return; cur.splice(i, 1); LS.set('auction.rosterBook', JSON.stringify(cur)); c.remove(); return; }
           $('input[name=rmode][value=names]', el).checked = true; $('#rNames', el).hidden = false; $('#rCount', el).hidden = true;
-          $('#rText', el).value = r.names.join('\n'); $('#rAnon', el).checked = !!r.anon; $('#rSaveName', el).value = r.name; upCnt(); toast(`📚 "${r.name}" ${r.names.length}명을 불러왔어요. 확인 후 [만들기]를 누르세요`, 'info', 2500);
+          $('#rText', el).value = r.names.join('\n'); $('#rAnon', el).checked = !!r.anon; $('#rSaveName', el).value = r.name; upCnt();
+          carry = Array.isArray(r.coins) && r.coins.length === r.names.length ? r.coins : null; $('#rCarryRow', el).hidden = !carry; if (carry) { $('#rCarry', el).checked = true; $('#rCarryInfo', el).textContent = `(합계 ${carry.reduce((a, b) => a + (+b || 0), 0)} · 평균 ${Math.round(carry.reduce((a, b) => a + (+b || 0), 0) / carry.length)})`; } toast(`📚 "${r.name}" ${r.names.length}명을 불러왔어요. 확인 후 [만들기]를 누르세요`, 'info', 2500);
         }));
         $('#rFile', el).addEventListener('change', async ev => {
           const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; const msg = $('#rFileMsg', el);
@@ -2847,13 +2859,14 @@ class HostView {
           if (names.length > 80) { toast('최대 80명까지 가능해요', 'err'); return; }
           const existing = studentsOf(this.S);
           if (how === 'replace' && existing.length) { const ok = await confirmModal(`기존 명단 ${existing.length}명을 지우고 새로 만들까요?`, { ok: '새로 만들기', danger: true, detail: '코인·낙찰 기록도 함께 초기화돼요.' }); if (!ok) return; }
-          const upd = {}; const anon = mode === 'count' || $('#rAnon', el).checked;
+          const upd = {}; let bookNm = null; const anon = mode === 'count' || $('#rAnon', el).checked;
           if (mode === 'names' && $('#rSave', el).checked) {   // 보관함 저장(같은 이름이면 덮어쓰기, 최대 12개)
             const nm = ($('#rSaveName', el).value || '').trim() || '우리반', bk = LSj.get('auction.rosterBook', []).filter(r => r && r.name !== nm);
-            bk.unshift({ name: nm, names, anon, saved: Date.now() }); LS.set('auction.rosterBook', JSON.stringify(bk.slice(0, 12)));
+            bk.unshift({ name: nm, names, anon, saved: Date.now(), coins: carry && $('#rCarry', el).checked && !$('#rCarryRow', el).hidden && carry.length === names.length ? carry : undefined }); LS.set('auction.rosterBook', JSON.stringify(bk.slice(0, 12))); upd[this.P('meta/bookName')] = nm; bookNm = nm;
           }
           if (how === 'replace') {
-            const obj = {}; names.forEach((nm, i) => { obj[sidOf(i + 1)] = { num: i + 1, name: nm, coins, wins: 0, bonus: 0 }; });
+            const useCarry = carry && $('#rCarry', el).checked && !$('#rCarryRow', el).hidden && carry.length === names.length; if (carry && $('#rCarry', el).checked && !useCarry) toast('명단 인원이 달라져서 저장된 코인은 이어받지 못했어요', 'info', 3000);
+            const obj = {}; names.forEach((nm, i) => { obj[sidOf(i + 1)] = { num: i + 1, name: nm, coins: useCarry ? Math.max(0, int(carry[i], coins)) : coins, wins: 0, bonus: 0 }; });
             upd[this.P('students')] = obj; upd[this.P('meta/anon')] = anon;
             Object.assign(upd, this.resetAuctionEntries());
           } else {
@@ -2861,7 +2874,7 @@ class HostView {
             names.forEach((nm, i) => { const num = base + i + 1; upd[this.P('students/' + sidOf(num))] = { num, name: nm, coins, wins: 0, bonus: 0 }; });
             if (anon) upd[this.P('meta/anon')] = true;
           }
-          close(); await this.db.update(upd); toast(`${names.length}명을 등록했어요`);
+          close(); await this.db.update(upd); toast(`${names.length}명을 등록했어요`); if (bookNm) setTimeout(() => this.saveBook(), 1500);
         };
       }
     });
