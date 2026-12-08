@@ -220,6 +220,7 @@ button.wide{width:100%;margin-top:.6rem;padding:.85em}
 button.peek{background:#ffffff14;border:1px dashed var(--line);padding:.1em .7em;border-radius:8px;letter-spacing:.15em;color:var(--mut)}
 .htools button.on{background:var(--teal);color:#002a1e}
 #connBar{position:fixed;left:0;right:0;top:0;z-index:2147483100;background:#c0392b;color:#fff;text-align:center;font-weight:800;padding:.55rem .8rem;font-size:.95rem;box-shadow:0 4px 18px #0009}
+.chips{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:.5rem 0}.chip{display:flex;flex-direction:column;align-items:center;gap:2px;padding:.7em .5em;border-radius:14px;background:#ffffff14;border:2px solid transparent}.chip.on{border-color:var(--teal)}.chip span{color:var(--gold);font-weight:800}
 </style>
 </head>
 <body>
@@ -1927,13 +1928,13 @@ const ConnWatch = {
   stop() { clearTimeout(this.timer); try { this.unsub && this.unsub(); } catch (e) { } this.unsub = null; this.db = null; this.offline = false; const bar = document.getElementById('connBar'); if (bar) bar.hidden = true; }
 };
 
-const DEFAULTS = { currency: '코인', startCoins: 100, maxWins: 1, countdownSec: 5, extendSec: 3, increments: '1,5,10', bonusCap: 50, round: 1, autoReveal: false, studentSound: false };
-const STATUS_TXT = { idle: '준비 중', ready: '입찰 대기', open: '🔥 입찰 중', counting: '⏱ 카운트다운', paused: '⏸ 일시정지', sold: '🎉 낙찰', unsold: '유찰' };
+const DEFAULTS = { currency: '코인', startCoins: 100, maxWins: 1, countdownSec: 15, extendSec: 3, increments: '1,5,10', bonusCap: 50, round: 1, autoReveal: false, studentSound: false };
+const STATUS_TXT = { idle: '준비 중', ready: '입찰 대기', open: '🔥 입찰 중', counting: '⏱ 입찰 중', paused: '⏸ 일시정지', sold: '🎉 낙찰', unsold: '유찰' };
 
 function settingsOf(S) {
   const s = { ...DEFAULTS, ...((S && S.settings) || {}) };
   s.startCoins = Math.max(0, int(s.startCoins, 100)); s.maxWins = Math.max(0, int(s.maxWins, 1));
-  s.countdownSec = clamp(int(s.countdownSec, 5), 3, 30); s.extendSec = clamp(int(s.extendSec, 3), 1, 15);
+  s.countdownSec = clamp(int(s.countdownSec, 15), 3, 60); s.extendSec = clamp(int(s.extendSec, 3), 1, 15);
   s.bonusCap = Math.max(0, int(s.bonusCap, 50)); s.round = Math.max(1, int(s.round, 1));
   s.currency = String(s.currency || '코인');
   return s;
@@ -2164,7 +2165,9 @@ class Stage {
     if (!a) return null;
     if (a.status === 'counting') {
       const ms = (a.endsAt || 0) - this.db.now(), n = Math.max(0, Math.ceil(ms / 1000));
-      cd.textContent = n; cd.classList.add('on'); cd.classList.toggle('urgent', n <= 2);
+      // 처음 시간이 길어도 물품이 가려지지 않게: 큰 숫자는 마지막 5초에만, 그 전에는 위쪽 표시에 작게
+      this.el.badge.textContent = n > 5 ? `⏱ ${n}초 남음` : '⏱ 입찰 중';
+      cd.textContent = n; cd.classList.toggle('on', n <= 5); cd.classList.toggle('urgent', n <= 2);
       const changed = this.lastN !== n; this.lastN = n;
       if (changed) retrigger(cd, 'beat');
       return { n, ms, changed };
@@ -2261,8 +2264,8 @@ const HOST_HTML = `
         <div><label>화폐 이름 (코인 / 포인트 / 별 …)</label><input id="sCur" maxlength="6"></div>
         <div><label>새 학생 기본 지급액</label><input id="sStart" type="number" min="0"></div>
         <div><label>1인 최대 낙찰 개수 (0 = 제한 없음)</label><input id="sMax" type="number" min="0"></div>
-        <div><label>카운트다운 시간(초)</label><input id="sCd" type="number" min="3" max="30"></div>
-        <div><label>카운트다운 중 입찰 시 최소 남는 시간(초)</label><input id="sExt" type="number" min="1" max="15"></div>
+        <div><label>처음 제한 시간(초) — 입찰 시작하면 바로 흐르는 시간</label><input id="sCd" type="number" min="3" max="60"></div>
+        <div><label>막판에 입찰이 들어오면 남겨 줄 최소 시간(초)</label><input id="sExt" type="number" min="1" max="15"></div>
         <div><label>입찰 버튼 단위 (쉼표로 구분, 최대 4개)</label><input id="sInc" placeholder="1,5,10"></div>
         <div><label>보너스 누적 상한 (0 = 제한 없음)</label><input id="sCap" type="number" min="0"></div>
       </div>
@@ -2344,7 +2347,7 @@ class HostView {
   }
   tick() {
     const r = this.stage.tick();
-    if (r && r.changed && r.n > 0 && r.n <= 9) Sfx.tick(r.n);
+    if (r && r.changed && r.n > 0 && r.n <= 5) Sfx.tick(r.n);
     const a = this.S && this.S.auction;
     if (a && a.status === 'counting' && r && r.ms <= 0 && !this.finalizing) {
       this.finalizing = true; this.finalize().catch(e => console.error(e)).finally(() => { this.finalizing = false; });
@@ -2367,18 +2370,18 @@ class HostView {
     const S = this.S, a = S.auction || { status: 'idle' }, set = settingsOf(S), st = a.status || 'idle';
     const it = a.itemId ? (S.items || {})[a.itemId] : null, hidden = !!(it && it.blind && !a.revealed);
     const left = itemsOf(S).filter(i => i.status === 'ready' && i.id !== a.itemId).length;
-    const key = [st, hidden, left, set.countdownSec].join('|'); if (key === this.ctlKey) return; this.ctlKey = key;
+    const incTxt = incsOf(set).map(x => '+' + x).join(' '), key = [st, hidden, left, set.countdownSec, incTxt].join('|'); if (key === this.ctlKey) return; this.ctlKey = key;
     const B = (act, txt, cls = '') => `<button class="ctl ${cls}" data-act="${act}">${txt}</button>`;
-    const peek = hidden ? B('reveal', '🎁 정체 공개!', 'gold') : '';
+    const peek = hidden ? B('reveal', '🎁 정체 공개!', 'gold') : '', inc = B('incs', `📈 올림 단위 ${incTxt}`, 'ghost');
     let h = '';
     switch (st) {
-      case 'ready': h = B('startBid', '🚀 입찰 시작!', 'primary big') + peek + B('pick', '📋 다른 물품') + B('unsold', '🚫 유찰', 'ghost'); break;
-      case 'open': h = B('countdown', `🔥 ${set.countdownSec}초 카운트다운 시작`, 'hot big') + B('pause', '⏸ 일시정지') + peek + B('unsold', '🚫 유찰', 'ghost'); break;
-      case 'counting': h = B('cancelCd', '↩ 카운트다운 취소', 'big') + B('pause', '⏸ 일시정지') + peek; break;
-      case 'paused': h = B('resume', '▶ 재개', 'primary big') + peek + B('unsold', '🚫 유찰', 'ghost'); break;
-      case 'sold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + peek + B('undo', '↩ 낙찰 취소', 'ghost') + B('pick', '📋 물품 고르기'); break;
-      case 'unsold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + peek + B('requeue', '🔁 이 물품 다시 올리기') + B('pick', '📋 물품 고르기'); break;
-      default: h = B('loadNext', `▶ 첫 물품 불러오기 (${left}개 대기)`, 'primary big') + B('pick', '📋 물품 고르기');
+      case 'ready': h = B('startBid', `🚀 입찰 시작! (${set.countdownSec}초)`, 'primary big') + inc + peek + B('pick', '📋 다른 물품') + B('unsold', '🚫 유찰', 'ghost'); break;
+      case 'open': h = B('countdown', `⏱ ${set.countdownSec}초 타이머 시작`, 'hot big') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break; // 예전 방 호환
+      case 'counting': h = B('hammer', '🔨 지금 낙찰', 'hot big') + B('plus5', '⏱ +5초') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
+      case 'paused': h = B('resume', '▶ 재개', 'primary big') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
+      case 'sold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + inc + peek + B('undo', '↩ 낙찰 취소', 'ghost') + B('pick', '📋 물품 고르기'); break;
+      case 'unsold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + inc + peek + B('requeue', '🔁 이 물품 다시 올리기') + B('pick', '📋 물품 고르기'); break;
+      default: h = B('loadNext', `▶ 첫 물품 불러오기 (${left}개 대기)`, 'primary big') + inc + B('pick', '📋 물품 고르기');
     }
     $('#hCtl', this.root).innerHTML = h;
   }
@@ -2496,7 +2499,37 @@ class HostView {
     const rows = its.map(i => `<button class="pickrow" data-id="${i.id}"><b>#${i.order}</b> ${i.blind ? '🎁' : ''} ${esc(i.name)} <span class="mut">· 시작가 ${i.start || 0}${i.status === 'unsold' ? ' · 유찰' : ''}</span></button>`).join('') || '<p class="mut">올릴 수 있는 물품이 없어요.</p>';
     openModal(`<h3>📋 경매에 올릴 물품 고르기</h3><div class="picklist">${rows}</div>`, { onMount: (el, close) => { el.addEventListener('click', e => { const b = e.target.closest('.pickrow'); if (b) { close(); this.loadItem(b.dataset.id); } }); } });
   }
-  a_startBid() { return this.txnA(a => a.status === 'ready' ? { ...a, status: 'open', seq: (a.seq || 0) + 1 } : undefined); }
+  // 입찰 시작 = 곧바로 타이머가 흐름 (처음 시간은 설정값). 입찰이 들어오면 막판에만 시간이 늘어남
+  a_startBid() {
+    const now = this.db.now(), sec = settingsOf(this.S).countdownSec;
+    return this.txnA(a => a.status === 'ready' ? { ...a, status: 'counting', endsAt: now + sec * 1000, seq: (a.seq || 0) + 1 } : undefined);
+  }
+  a_plus5() {
+    const now = this.db.now();
+    return this.txnA(a => a.status === 'counting' && (a.endsAt || 0) > now ? { ...a, endsAt: a.endsAt + 5000, seq: (a.seq || 0) + 1 } : undefined).then(() => toast('⏱ 5초 늘렸어요', 'info', 1200));
+  }
+  async a_hammer() {
+    const a = this.S.auction || {}; if (a.status !== 'counting') return;
+    if (!(a.bids > 0)) { const ok = await confirmModal('입찰이 하나도 없어요. 유찰로 끝낼까요?', { ok: '유찰로 마감' }); if (!ok) return; }
+    else { const ok = await confirmModal(`${a.topLabel || '최고가 입찰자'}에게 ${a.cur}${settingsOf(this.S).currency}에 낙찰할까요?`, { ok: '🔨 낙찰!' }); if (!ok) return; }
+    const now = this.db.now();
+    await this.txnA(x => x.status === 'counting' ? { ...x, endsAt: now - 1 } : undefined);
+    await this.finalize();
+  }
+  a_incs() {
+    const set = settingsOf(this.S), cur = incsOf(set).join(',');
+    const presets = [['잔돈', '1,2,5'], ['보통', '1,5,10'], ['큰판', '10,20,50'], ['아주 큰판', '50,100,200']];
+    openModal(`<h3>📈 올림 단위 바꾸기</h3><p class="mut small">학생 입찰 버튼의 단위예요. 경매 중에 바꾸면 학생 화면에 바로 반영돼요. 지금: <b>${cur.split(',').map(x => '+' + x).join(' ')}</b></p>
+      <div class="chips">${presets.map(([n, v]) => `<button class="chip ${v === cur ? 'on' : ''}" data-v="${v}"><b>${n}</b><span>${v.split(',').map(x => '+' + x).join(' ')}</span></button>`).join('')}</div>
+      <label>직접 입력 (쉼표로 구분, 최대 4개)</label><input id="incIn" value="${esc(cur)}" placeholder="예: 2,10,25">
+      <div class="row end"><button data-close>닫기</button><button class="btn-primary" id="incGo">적용</button></div>`, {
+      onMount: (el, close) => {
+        const apply = async v => { const list = incsOf({ increments: v }), txt = list.join(','); if (!/\d/.test(v)) { toast('숫자를 넣어 주세요', 'err'); return; } await this.db.set(this.P('settings/increments'), txt); close(); toast('올림 단위를 ' + list.map(x => '+' + x).join(' ') + ' 으로 바꿨어요'); };
+        $$('.chip', el).forEach(c => c.onclick = () => apply(c.dataset.v)); $('#incGo', el).onclick = () => apply($('#incIn', el).value);
+        $('#incIn', el).addEventListener('keydown', e => { if (e.key === 'Enter') apply(e.target.value); });
+      }
+    });
+  }
   a_countdown() {
     const now = this.db.now(), sec = settingsOf(this.S).countdownSec;
     return this.txnA(a => a.status === 'open' ? { ...a, status: 'counting', endsAt: now + sec * 1000, seq: (a.seq || 0) + 1 } : undefined);
@@ -2732,7 +2765,7 @@ class HostView {
     const g = id => $('#' + id, this.root), upd = {};
     const cur = g('sCur').value.trim() || '코인', inc = incsOf({ increments: g('sInc').value }).join(',');
     upd[this.P('settings/currency')] = cur; upd[this.P('settings/startCoins')] = Math.max(0, int(g('sStart').value, 100));
-    upd[this.P('settings/maxWins')] = Math.max(0, int(g('sMax').value, 1)); upd[this.P('settings/countdownSec')] = clamp(int(g('sCd').value, 5), 3, 30);
+    upd[this.P('settings/maxWins')] = Math.max(0, int(g('sMax').value, 1)); upd[this.P('settings/countdownSec')] = clamp(int(g('sCd').value, 15), 3, 60);
     upd[this.P('settings/extendSec')] = clamp(int(g('sExt').value, 3), 1, 15); upd[this.P('settings/increments')] = inc;
     upd[this.P('settings/bonusCap')] = Math.max(0, int(g('sCap').value, 50)); upd[this.P('settings/autoReveal')] = g('sAuto').checked; upd[this.P('settings/studentSound')] = g('sSnd').checked;
     upd[this.P('meta/anon')] = g('sAnon').checked; upd[this.P('meta/title')] = g('sTitle').value.trim() || null;
@@ -2798,7 +2831,7 @@ class HostView {
   stopBots() { if (this.bots) { clearInterval(this.bots); this.bots = null; } const b = this.root && $('#dBots', this.root); if (b) { b.textContent = '🤖 가상 학생 입찰 OFF'; b.classList.remove('on'); } }
   botTick() {
     const S = this.S, a = S && S.auction; if (!a || !(a.status === 'open' || a.status === 'counting')) return;
-    if (Math.random() > (a.status === 'counting' ? 0.4 : 0.75)) return;
+    if (Math.random() > 0.75) return;
     const set = settingsOf(S), cands = studentsOf(S).filter(st => st.id !== this.previewSid && canBid(S, st.id).ok); if (!cands.length) return;
     const st = cands[Math.floor(Math.random() * cands.length)], incs = incsOf(set);
     let amt = (a.cur || 0) + incs[Math.floor(Math.random() * incs.length)]; if (amt > st.coins) { amt = (a.cur || 0) + 1; if (amt > st.coins) return; }
@@ -2844,7 +2877,7 @@ class StudentView {
     this._ck = e => { if (e.target.closest('[data-sact=menu]')) this.openMenu(); if (e.target.closest('[data-sact=back]')) this.leaveSeat(); };
     this.root.addEventListener('click', this._ck);
     this.store = new Store(this.db, this.code, (S, err) => this.onState(S, err));
-    this.timer = setInterval(() => { const r = this.stage.tick(); if (r && r.changed && r.n > 0 && r.n <= 9 && this.soundOn()) Sfx.tick(r.n); this.backup(); }, 100);
+    this.timer = setInterval(() => { const r = this.stage.tick(); if (r && r.changed && r.n > 0 && r.n <= 5 && this.soundOn()) Sfx.tick(r.n); this.backup(); }, 100);
     if (!this.preview) { ConnWatch.start(this.db); this._cw = () => { const S = this.S, st = S && S.students && S.students[this.sid]; if (st) this.updateButtons(S, st, settingsOf(S)); }; ConnWatch.subs.push(this._cw); }
   }
   // 교사 화면이 꺼지거나 절전이어도 경매가 멈추지 않게: 끝난 지 몇 초가 지나도 마무리가 안 됐으면 학생 화면이 대신 마무리 (번호마다 시간을 조금씩 다르게)
