@@ -221,6 +221,11 @@ button.peek{background:#ffffff14;border:1px dashed var(--line);padding:.1em .7em
 .htools button.on{background:var(--teal);color:#002a1e}
 #connBar{position:fixed;left:0;right:0;top:0;z-index:2147483100;background:#c0392b;color:#fff;text-align:center;font-weight:800;padding:.55rem .8rem;font-size:.95rem;box-shadow:0 4px 18px #0009}
 .chips{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:.5rem 0}.chip{display:flex;flex-direction:column;align-items:center;gap:2px;padding:.7em .5em;border-radius:14px;background:#ffffff14;border:2px solid transparent}.chip.on{border-color:var(--teal)}.chip span{color:var(--gold);font-weight:800}
+
+.chip.bk{position:relative;cursor:pointer;padding-right:2rem}
+.chip.bk .bkx{position:absolute;top:.2rem;right:.25rem;width:1.5rem;height:1.5rem;padding:0;line-height:1;border-radius:50%;font-size:.8rem;background:transparent;border:0;color:inherit;opacity:.65}
+.chip.bk .bkx:hover{opacity:1;background:rgba(255,255,255,.15)}
+#rSaveName{margin-top:.3rem}
 </style>
 </head>
 <body>
@@ -2074,7 +2079,7 @@ const ConnWatch = {
   stop() { clearTimeout(this.timer); try { this.unsub && this.unsub(); } catch (e) { } this.unsub = null; this.db = null; this.offline = false; const bar = document.getElementById('connBar'); if (bar) bar.hidden = true; }
 };
 
-const DEFAULTS = { currency: '코인', startCoins: 100, maxWins: 1, countdownSec: 15, extendSec: 3, increments: '1,5,10', bonusCap: 50, round: 1, autoReveal: false, studentSound: false };
+const DEFAULTS = { currency: '코인', startCoins: 100, maxWins: 1, countdownSec: 15, extendSec: 3, increments: '1,5,10', bidMode: 'three', bonusCap: 50, round: 1, autoReveal: false, studentSound: false };
 const STATUS_TXT = { idle: '준비 중', ready: '입찰 대기', open: '🔥 입찰 중', counting: '⏱ 입찰 중', paused: '⏸ 일시정지', sold: '🎉 낙찰', unsold: '유찰' };
 
 function settingsOf(S) {
@@ -2082,9 +2087,11 @@ function settingsOf(S) {
   s.startCoins = Math.max(0, int(s.startCoins, 100)); s.maxWins = Math.max(0, int(s.maxWins, 1));
   s.countdownSec = clamp(int(s.countdownSec, 15), 3, 60); s.extendSec = clamp(int(s.extendSec, 3), 1, 15);
   s.bonusCap = Math.max(0, int(s.bonusCap, 50)); s.round = Math.max(1, int(s.round, 1));
-  s.currency = String(s.currency || '코인');
+  s.currency = String(s.currency || '코인'); s.bidMode = s.bidMode === 'step' ? 'step' : 'three';
   return s;
 }
+// 호가 올리기 방식에서 지금 단계의 올림 단위
+function stepInc(set, a) { const l = incsOf(set); return l[Math.min(Math.max(0, int(a && a.step, 0)), l.length - 1)]; }
 function incsOf(set) {
   const l = String(set.increments).split(/[,\s]+/).map(x => int(x, 0)).filter(x => x > 0);
   return l.length ? [...new Set(l)].slice(0, 4) : [1, 5, 10];
@@ -2115,6 +2122,7 @@ async function doBid(db, code, S, sid, amt) {
     if (a.topId === sid) return;
     const first = (a.bids || 0) === 0;
     if (!(amt > (a.cur || 0) || (first && amt === a.cur && a.cur > 0))) return;
+    if (set.bidMode === 'step' && !(first && amt === a.cur) && amt - (a.cur || 0) < stepInc(set, a)) return;   // 호가가 올라간 뒤 옛 버튼은 거절
     const n = { ...a, cur: amt, topId: sid, topLabel: label, bids: (a.bids || 0) + 1, seq: (a.seq || 0) + 1 };
     const rec = arrOf(a.recent).slice(-4); rec.push({ l: label, v: amt, t: now }); n.recent = rec;
     if (a.status === 'counting') n.endsAt = Math.max(a.endsAt, now + set.extendSec * 1000);
@@ -2508,7 +2516,7 @@ class HostView {
   renderHint() {
     const S = this.S, el = $('#hHint', this.root); const ns = studentsOf(S).length, ni = itemsOf(S).length;
     let h = '';
-    if (!ns) h = `<div class="hint">① 먼저 <b>[👥 명렬표·코인]</b> 탭에서 학생 명단을 만들어 주세요 (이름 붙여넣기 또는 번호만 N명).</div>`;
+    if (!ns) h = `<div class="hint">① 먼저 <b>[👥 명렬표·코인]</b> 탭에서 학생 명단을 만들어 주세요 (이름 붙여넣기 또는 번호만 N명).${LSj.get('auction.rosterBook', []).length ? ' 📚 저장해 둔 명렬표를 한 번에 불러올 수도 있어요.' : ''}</div>`;
     else if (!ni) h = `<div class="hint">② <b>[🎁 물품 세팅]</b> 탭에서 경매 물품을 등록해 주세요 (몇 개든 가능).</div>`;
     if (el.innerHTML !== h) el.innerHTML = h;
   }
@@ -2516,15 +2524,16 @@ class HostView {
     const S = this.S, a = S.auction || { status: 'idle' }, set = settingsOf(S), st = a.status || 'idle';
     const it = a.itemId ? (S.items || {})[a.itemId] : null, hidden = !!(it && it.blind && !a.revealed);
     const left = itemsOf(S).filter(i => i.status === 'ready' && i.id !== a.itemId).length;
-    const incTxt = incsOf(set).map(x => '+' + x).join(' '), key = [st, hidden, left, set.countdownSec, incTxt].join('|'); if (key === this.ctlKey) return; this.ctlKey = key;
+    const incTxt = incsOf(set).map(x => '+' + x).join(' '), nInc = incsOf(set).length, stp = Math.min(int(a.step, 0), nInc - 1), stepMode = set.bidMode === 'step', key = [st, hidden, left, set.countdownSec, incTxt, set.bidMode, stp].join('|'); if (key === this.ctlKey) return; this.ctlKey = key;
     const B = (act, txt, cls = '') => `<button class="ctl ${cls}" data-act="${act}">${txt}</button>`;
-    const peek = hidden ? B('reveal', '🎁 정체 공개!', 'gold') : '', inc = B('incs', `📈 올림 단위 ${incTxt}`, 'ghost');
+    const peek = hidden ? B('reveal', '🎁 정체 공개!', 'gold') : '', inc = B('incs', stepMode ? `📈 단위·방식 (지금 +${incsOf(set)[stp]})` : `📈 올림 단위 ${incTxt}`, 'ghost');
+    const up = !stepMode ? '' : stp >= nInc - 1 ? `<button class="ctl" disabled>📣 최고 단계 (+${incsOf(set)[stp]})</button>` : B('stepUp', `📣 호가 올리기 (+${incsOf(set)[stp]} → +${incsOf(set)[stp + 1]})`, 'gold');
     let h = '';
     switch (st) {
       case 'ready': h = B('startBid', `🚀 입찰 시작! (${set.countdownSec}초)`, 'primary big') + inc + peek + B('pick', '📋 다른 물품') + B('unsold', '🚫 유찰', 'ghost'); break;
       case 'open': h = B('countdown', `⏱ ${set.countdownSec}초 타이머 시작`, 'hot big') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break; // 예전 방 호환
-      case 'counting': h = B('hammer', '🔨 지금 낙찰', 'hot big') + B('plus5', '⏱ +5초') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
-      case 'paused': h = B('resume', '▶ 재개', 'primary big') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
+      case 'counting': h = B('hammer', '🔨 지금 낙찰', 'hot big') + up + B('plus5', '⏱ +5초') + B('pause', '⏸ 일시정지') + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
+      case 'paused': h = B('resume', '▶ 재개', 'primary big') + up + inc + peek + B('unsold', '🚫 유찰', 'ghost'); break;
       case 'sold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + inc + peek + B('undo', '↩ 낙찰 취소', 'ghost') + B('pick', '📋 물품 고르기'); break;
       case 'unsold': h = B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') + inc + peek + B('requeue', '🔁 이 물품 다시 올리기') + B('pick', '📋 물품 고르기'); break;
       default: h = B('loadNext', `▶ 첫 물품 불러오기 (${left}개 대기)`, 'primary big') + inc + B('pick', '📋 물품 고르기');
@@ -2662,16 +2671,26 @@ class HostView {
     await this.txnA(x => x.status === 'counting' ? { ...x, endsAt: now - 1 } : undefined);
     await this.finalize();
   }
+  a_stepUp() {
+    const now = this.db.now(), set = settingsOf(this.S), l = incsOf(set), ext = set.extendSec * 1000;
+    return this.txnA(a => {
+      if (!['open', 'counting', 'paused'].includes(a.status)) return; const s = Math.min(int(a.step, 0), l.length - 1); if (s >= l.length - 1) return;
+      const o = { ...a, step: s + 1, seq: (a.seq || 0) + 1 }; if (a.status === 'counting') o.endsAt = Math.max(a.endsAt || 0, now + ext); return o;
+    }).then(r => { if (r.committed) toast('📣 호가를 +' + l[Math.min(int(r.value.step, 0), l.length - 1)] + ' 으로 올렸어요', 'info', 1500); });
+  }
   a_incs() {
     const set = settingsOf(this.S), cur = incsOf(set).join(',');
     const presets = [['잔돈', '1,2,5'], ['보통', '1,5,10'], ['큰판', '10,20,50'], ['아주 큰판', '50,100,200']];
-    openModal(`<h3>📈 올림 단위 바꾸기</h3><p class="mut small">학생 입찰 버튼의 단위예요. 경매 중에 바꾸면 학생 화면에 바로 반영돼요. 지금: <b>${cur.split(',').map(x => '+' + x).join(' ')}</b></p>
+    openModal(`<h3>📈 입찰 방식·올림 단위</h3>
+      <label>입찰 방식</label><div class="chips"><button class="chip ${set.bidMode === 'three' ? 'on' : ''}" data-mode="three"><b>버튼 3개</b><span>학생이 단위를 골라 올림</span></button><button class="chip ${set.bidMode === 'step' ? 'on' : ''}" data-mode="step"><b>호가 올리기</b><span>버튼 1개 · 선생님이 단위를 올림</span></button></div>
+      <p class="mut small">단위 목록이에요. 경매 중에 바꾸면 학생 화면에 바로 반영돼요. 지금: <b>${cur.split(',').map(x => '+' + x).join(' ')}</b></p>
       <div class="chips">${presets.map(([n, v]) => `<button class="chip ${v === cur ? 'on' : ''}" data-v="${v}"><b>${n}</b><span>${v.split(',').map(x => '+' + x).join(' ')}</span></button>`).join('')}</div>
       <label>직접 입력 (쉼표로 구분, 최대 4개)</label><input id="incIn" value="${esc(cur)}" placeholder="예: 2,10,25">
       <div class="row end"><button data-close>닫기</button><button class="btn-primary" id="incGo">적용</button></div>`, {
       onMount: (el, close) => {
         const apply = async v => { const list = incsOf({ increments: v }), txt = list.join(','); if (!/\d/.test(v)) { toast('숫자를 넣어 주세요', 'err'); return; } await this.db.set(this.P('settings/increments'), txt); close(); toast('올림 단위를 ' + list.map(x => '+' + x).join(' ') + ' 으로 바꿨어요'); };
-        $$('.chip', el).forEach(c => c.onclick = () => apply(c.dataset.v)); $('#incGo', el).onclick = () => apply($('#incIn', el).value);
+        $$('.chip[data-mode]', el).forEach(c => c.onclick = async () => { await this.db.set(this.P('settings/bidMode'), c.dataset.mode); close(); toast(c.dataset.mode === 'step' ? '📣 호가 올리기 방식으로 바꿨어요 (학생 버튼 1개)' : '버튼 3개 방식으로 바꿨어요'); });
+        $$('.chip[data-v]', el).forEach(c => c.onclick = () => apply(c.dataset.v)); $('#incGo', el).onclick = () => apply($('#incIn', el).value);
         $('#incIn', el).addEventListener('keydown', e => { if (e.key === 'Enter') apply(e.target.value); });
       }
     });
@@ -2787,10 +2806,13 @@ class HostView {
   }
   a_rosterModal() {
     const S = this.S, set = settingsOf(S), has = studentsOf(S).length > 0;
+    const book = LSj.get('auction.rosterBook', []).filter(r => r && Array.isArray(r.names) && r.names.length);
     openModal(`<h3>👥 학생 명단 만들기</h3>
+      ${book.length ? `<div id="rBook"><label>📚 내 명렬표 보관함 <span class="mut small">(이 기기·브라우저에만 저장돼요)</span></label><div class="chips">${book.map((r, i) => `<span class="chip bk" data-i="${i}"><b>${esc(r.name)}</b><span>${r.names.length}명 · 불러오기</span><button class="bkx" data-i="${i}" title="보관함에서 지우기">✕</button></span>`).join('')}</div></div>` : ''}
       <div class="seg"><label class="inline"><input type="radio" name="rmode" value="names" checked> 이름 붙여넣기</label><label class="inline"><input type="radio" name="rmode" value="count"> 번호만 N명 (익명)</label></div>
       <div id="rNames"><div class="filebox"><label class="filebtn">📂 명렬표 파일 불러오기 (PDF · 한글 · 텍스트)<input type="file" id="rFile" accept=".pdf,.hwp,.hwpx,.txt,.csv,.tsv" hidden></label><div class="mut small" id="rFileMsg">파일에서 번호와 이름을 찾아 아래에 채워 드려요. 확인하고 고친 뒤 만들기를 누르세요.</div></div><label>이름 목록 — 한 줄에 한 명 (엑셀·한글 명렬표에서 복사해 붙여넣기 · 번호는 위에서부터 자동 1,2,3…)</label><textarea id="rText" placeholder="김하늘&#10;이도윤&#10;…"></textarea><div class="mut small" id="rCnt">0명</div>
-        <label class="inline"><input type="checkbox" id="rAnon"> 화면에는 이름 대신 번호만 보이게 (익명 모드)</label></div>
+        <label class="inline"><input type="checkbox" id="rAnon"> 화면에는 이름 대신 번호만 보이게 (익명 모드)</label>
+        <label class="inline"><input type="checkbox" id="rSave" checked> 📚 이 명렬표를 보관함에 저장 (다음 방에서 한 번에 불러오기)</label><input id="rSaveName" maxlength="20" value="${esc((S.meta && S.meta.title) || '우리반')}" placeholder="보관함 이름"></div>
       <div id="rCount" hidden><label>학생 수 (23명도 26명도 OK)</label><input id="rN" type="number" min="1" max="80" value="24"></div>
       <label>시작 ${esc(set.currency)}</label><input id="rCoins" type="number" min="0" value="${set.startCoins}">
       <div class="seg" style="margin-top:.6rem"><label class="inline"><input type="radio" name="rhow" value="${has ? 'add' : 'replace'}" checked> ${has ? '기존 명단 뒤에 추가' : '새로 만들기'}</label>${has ? '<label class="inline"><input type="radio" name="rhow" value="replace"> 기존 명단을 지우고 새로 만들기</label>' : ''}</div>
@@ -2798,6 +2820,12 @@ class HostView {
       onMount: (el, close) => {
         const upCnt = () => { $('#rCnt', el).textContent = parseNames($('#rText', el).value).length + '명'; };
         $('#rText', el).addEventListener('input', upCnt);
+        $$('#rBook .chip.bk', el).forEach(c => c.addEventListener('click', async ev => {
+          const i = +c.dataset.i, cur = LSj.get('auction.rosterBook', []), r = cur[i]; if (!r) return;
+          if (ev.target.closest('.bkx')) { const ok = await confirmModal(`보관함에서 "${r.name}" 명렬표(${r.names.length}명)를 지울까요?`, { ok: '지우기', danger: true, detail: '이 방의 명단에는 영향이 없어요.' }); if (!ok) return; cur.splice(i, 1); LS.set('auction.rosterBook', JSON.stringify(cur)); c.remove(); return; }
+          $('input[name=rmode][value=names]', el).checked = true; $('#rNames', el).hidden = false; $('#rCount', el).hidden = true;
+          $('#rText', el).value = r.names.join('\n'); $('#rAnon', el).checked = !!r.anon; $('#rSaveName', el).value = r.name; upCnt(); toast(`📚 "${r.name}" ${r.names.length}명을 불러왔어요. 확인 후 [만들기]를 누르세요`, 'info', 2500);
+        }));
         $('#rFile', el).addEventListener('change', async ev => {
           const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; const msg = $('#rFileMsg', el);
           msg.className = 'mut small'; msg.textContent = '⏳ 파일을 읽는 중…';
@@ -2820,6 +2848,10 @@ class HostView {
           const existing = studentsOf(this.S);
           if (how === 'replace' && existing.length) { const ok = await confirmModal(`기존 명단 ${existing.length}명을 지우고 새로 만들까요?`, { ok: '새로 만들기', danger: true, detail: '코인·낙찰 기록도 함께 초기화돼요.' }); if (!ok) return; }
           const upd = {}; const anon = mode === 'count' || $('#rAnon', el).checked;
+          if (mode === 'names' && $('#rSave', el).checked) {   // 보관함 저장(같은 이름이면 덮어쓰기, 최대 12개)
+            const nm = ($('#rSaveName', el).value || '').trim() || '우리반', bk = LSj.get('auction.rosterBook', []).filter(r => r && r.name !== nm);
+            bk.unshift({ name: nm, names, anon, saved: Date.now() }); LS.set('auction.rosterBook', JSON.stringify(bk.slice(0, 12)));
+          }
           if (how === 'replace') {
             const obj = {}; names.forEach((nm, i) => { obj[sidOf(i + 1)] = { num: i + 1, name: nm, coins, wins: 0, bonus: 0 }; });
             upd[this.P('students')] = obj; upd[this.P('meta/anon')] = anon;
@@ -2980,7 +3012,7 @@ class HostView {
     if (Math.random() > 0.75) return;
     const set = settingsOf(S), cands = studentsOf(S).filter(st => st.id !== this.previewSid && canBid(S, st.id).ok); if (!cands.length) return;
     const st = cands[Math.floor(Math.random() * cands.length)], incs = incsOf(set);
-    let amt = (a.cur || 0) + incs[Math.floor(Math.random() * incs.length)]; if (amt > st.coins) { amt = (a.cur || 0) + 1; if (amt > st.coins) return; }
+    let amt = (a.cur || 0) + (set.bidMode === 'step' ? stepInc(set, a) : incs[Math.floor(Math.random() * incs.length)]); if (amt > st.coins) { amt = (a.cur || 0) + (set.bidMode === 'step' ? stepInc(set, a) : 1); if (amt > st.coins) return; }
     doBid(this.db, this.code, S, st.id, amt);
   }
   async a_dReset() {
@@ -3074,6 +3106,7 @@ class StudentView {
     if (!prev) return;
     const a = S.auction || {}, p = prev.auction || {}, r = a.result, pr = p.result;
     if (this.soundOn() && a.itemId === p.itemId && (a.bids || 0) > (p.bids || 0) && a.topId !== this.sid) Sfx.bid();
+    if (a.itemId === p.itemId && int(a.step, 0) > int(p.step, 0) && settingsOf(S).bidMode === 'step') { toast('📣 호가가 +' + stepInc(settingsOf(S), a) + ' 으로 올랐어요!', 'info', 2200); if (this.soundOn()) Sfx.bid(); }
     if (r && (!pr || pr.seq !== r.seq)) {
       const mine = r.kind === 'sold' && r.winnerId === this.sid;
       if (mine && !this.preview) { FX.start(180); navigator.vibrate && navigator.vibrate([120, 60, 120]); }
@@ -3081,7 +3114,7 @@ class StudentView {
     }
   }
   updateButtons(S, st, set) {
-    const a = S.auction || {}, cur = a.cur || 0, list = incsOf(set).map(i => ({ lab: '+' + i, amt: cur + i }));
+    const a = S.auction || {}, cur = a.cur || 0, list = (set.bidMode === 'step' ? [stepInc(set, a)] : incsOf(set)).map(i => ({ lab: (set.bidMode === 'step' ? '입찰 · 호가 +' : '+') + i, amt: cur + i }));
     if ((a.bids || 0) === 0 && cur > 0) list.unshift({ lab: '시작가', amt: cur });
     const key = list.map(x => x.lab).join('|'), box = $('#sBtns', this.root);
     if (key !== this.btnKey) { this.btnKey = key; box.innerHTML = list.map(() => '<button class="bid"><span class="bl"></span><span class="ba"></span></button>').join(''); box.dataset.n = list.length; }
