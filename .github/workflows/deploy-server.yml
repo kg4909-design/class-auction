@@ -1,0 +1,20 @@
+# 실시간 서버(Cloudflare Worker) 배포 — 처음 한 번만 설정하면 돼요.
+# 1) 이 저장소 Settings → Secrets and variables → Actions → New repository secret 로 두 개를 등록
+#      CLOUDFLARE_API_TOKEN  (Cloudflare → My Profile → API Tokens → "Edit Cloudflare Workers" 템플릿)
+#      CLOUDFLARE_ACCOUNT_ID (Cloudflare 대시보드 오른쪽 아래 또는 Workers 화면에 보이는 계정 ID)
+# 2) 이 저장소 Actions 탭 → "Deploy server" → Run workflow 를 누르면 배포됩니다.
+# 배포가 끝나면 앱이 알아서 Cloudflare 서버를 쓰기 시작합니다(서버가 없으면 Firebase 로 동작).
+name: Deploy server
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server
+          command: deploy

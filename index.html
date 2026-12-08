@@ -1893,6 +1893,133 @@ class FbDB {
   }
 }
 
+/* ---------------------------------------------------------------------
+   CfDB — Cloudflare(Durable Object) 실시간 서버용. 방 하나 = 연결 하나.
+   서버가 방 전체를 들고 있고, 바뀐 부분만 모두에게 보내줍니다(동시 접속 제한 걱정 없음).
+   ------------------------------------------------------------------- */
+const CF_URL = 'https://class-auction-rt.kimsky4409.workers.dev';   // 비워 두면 Firebase 만 사용
+const CF_READY = !!CF_URL;
+const cfClone = v => v == null ? null : JSON.parse(JSON.stringify(v));
+const cfParts = p => String(p == null ? '' : p).split('/').filter(Boolean);
+function cfGet(tree, parts) { let n = tree; for (const k of parts) { if (n == null || typeof n !== 'object') return null; n = n[k]; } return n === undefined ? null : n; }
+function cfSet(tree, parts, v) {   // 서버(server/core.js)의 setAt 과 똑같은 규칙
+  if (!parts.length) return v && typeof v === 'object' ? v : {};
+  const chain = [tree]; let n = tree;
+  for (let i = 0; i < parts.length - 1; i++) { const k = parts[i]; if (n[k] == null || typeof n[k] !== 'object') { if (v === null) return tree; n[k] = {}; } n = n[k]; chain.push(n); }
+  const last = parts[parts.length - 1];
+  if (v === null) delete n[last]; else n[last] = v;
+  for (let i = parts.length - 1; i > 0; i--) { const parent = chain[i - 1], key = parts[i - 1]; if (Object.keys(parent[key]).length === 0) delete parent[key]; else break; }
+  return tree;
+}
+
+class CfConn {
+  constructor(db, code) {
+    this.db = db; this.code = code; this.ws = null; this.open = false; this.ready = false; this.closed = false;
+    this.tree = {}; this.watchers = []; this.pend = new Map(); this.seq = 0; this.retry = 0; this.lastRx = 0; this.lastUse = Date.now();
+    this.waiters = []; this.notifyT = null; this.rtts = [];
+    this.beat = setInterval(() => this.heartbeat(), 15000);
+    this.connect();
+  }
+  url() { return CF_URL.replace(/^http/, 'ws') + '/ws?s=' + encodeURIComponent(this.code); }
+  connect() {
+    if (this.closed || this.ws) return;
+    let ws; try { ws = new WebSocket(this.url()); } catch (e) { return this.later(); }
+    this.ws = ws;
+    ws.onopen = () => { if (this.ws !== ws) return; this.open = true; this.lastRx = Date.now(); this.db.emitConn(); };
+    ws.onmessage = ev => { if (this.ws !== ws) return; this.lastRx = Date.now(); if (ev.data === 'pong') return; let m; try { m = JSON.parse(ev.data); } catch (e) { return; } this.onMsg(m); };
+    ws.onclose = () => { if (this.ws !== ws) return; this.ws = null; this.open = false; this.ready = false; this.rejectAll('연결이 끊겼어요'); this.db.emitConn(); this.later(); };
+    ws.onerror = () => { };
+  }
+  later() { if (this.closed) return; const d = Math.min(8000, 700 * Math.pow(2, this.retry++)) + Math.random() * 400; setTimeout(() => this.connect(), d); }
+  poke() { if (this.closed) return; if (this.ws && this.open && Date.now() - this.lastRx > 20000) { try { this.ws.close(); } catch (e) { } } else if (!this.ws) { this.retry = 0; this.connect(); } }
+  heartbeat() {
+    if (this.closed) return;
+    if (this.open && this.ws) { if (Date.now() - this.lastRx > 40000) { try { this.ws.close(); } catch (e) { } return; } try { this.ws.send('ping'); } catch (e) { } }
+    if (!this.watchers.length && !this.pend.size && Date.now() - this.lastUse > 6000) this.close();
+  }
+  onMsg(m) {
+    if (m.t === 'hello') { this.noteTime(m.now, 0); return; }
+    if (m.t === 'snap') { this.tree = (m.tree && typeof m.tree === 'object') ? m.tree : {}; const first = !this.ready; this.ready = true; this.retry = 0; this.waiters.splice(0).forEach(f => f()); this.db.emitConn(); this.notify(true); if (first) this.timeSync(); return; }
+    if (m.t === 'd') { for (const [p, v] of m.ch) this.tree = cfSet(this.tree, cfParts(p), v); this.notify(false, m.ch.map(c => cfParts(c[0]))); return; }
+    if (m.t === 'ack') { const p = this.pend.get(m.i); if (p) { this.pend.delete(m.i); p.res(m); } }
+  }
+  noteTime(srv, rtt) { const off = srv + rtt / 2 - Date.now(); this.rtts.push({ rtt, off }); if (this.rtts.length > 6) this.rtts.shift(); this.db.offset = this.rtts.reduce((a, b) => b.rtt < a.rtt ? b : a).off; }
+  async timeSync() { for (let k = 0; k < 3 && this.open; k++) { const t0 = Date.now(); try { const r = await this.rpc({ op: 'time' }); this.noteTime(r.now, Date.now() - t0); } catch (e) { return; } await sleep(250); } }
+  // 보는 사람(watcher)들에게 알림. 바뀐 경로와 겹치는 것만.
+  notify(all, changed) {
+    clearTimeout(this.notifyT);
+    this.dirty = (all || this.dirty === 'all') ? 'all' : (this.dirty || []).concat(changed || []);
+    this.notifyT = setTimeout(() => {
+      const d = this.dirty; this.dirty = null;
+      for (const w of [...this.watchers]) {
+        if (!this.watchers.includes(w) || !this.ready) continue;
+        if (d !== 'all' && !d.some(cp => { const n = Math.min(cp.length, w.parts.length); for (let i = 0; i < n; i++) if (cp[i] !== w.parts[i]) return false; return true; })) continue;
+        try { w.cb(cfClone(cfGet(this.tree, w.parts))); } catch (e) { console.error(e); }
+      }
+    }, 0);
+  }
+  addWatcher(path, cb) {
+    const w = { parts: cfParts(path), cb }; this.watchers.push(w); this.lastUse = Date.now();
+    if (this.ready) setTimeout(() => { if (this.watchers.includes(w)) { try { cb(cfClone(cfGet(this.tree, w.parts))); } catch (e) { console.error(e); } } }, 0);
+    return () => { this.watchers = this.watchers.filter(x => x !== w); this.lastUse = Date.now(); this.db.emitConn(); };
+  }
+  waitReady(ms = 10000) {
+    this.lastUse = Date.now();
+    if (this.ready) return Promise.resolve();
+    this.poke();
+    return new Promise((res, rej) => { const t = setTimeout(() => { this.waiters = this.waiters.filter(f => f !== ok); rej(new Error('서버에 연결하지 못했어요')); }, ms); const ok = () => { clearTimeout(t); res(); }; this.waiters.push(ok); });
+  }
+  rejectAll(msg) { for (const p of this.pend.values()) p.rej(new Error(msg)); this.pend.clear(); }
+  async rpc(msg) {
+    await this.waitReady(); this.lastUse = Date.now();
+    const i = ++this.seq; msg.i = i;
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => { this.pend.delete(i); rej(new Error('서버 응답이 늦어요')); }, 10000);
+      this.pend.set(i, { res: m => { clearTimeout(t); if (m.ok === false && m.bad) rej(new Error(m.err || '저장 실패')); else res(m); }, rej: e => { clearTimeout(t); rej(e); } });
+      try { this.ws.send(JSON.stringify(msg)); } catch (e) { this.pend.delete(i); clearTimeout(t); rej(new Error('연결이 끊겼어요')); }
+    });
+  }
+  close() { if (this.closed) return; this.closed = true; clearInterval(this.beat); this.rejectAll('closed'); try { this.ws && this.ws.close(); } catch (e) { } this.ws = null; this.open = false; this.db.conns.delete(this.code); this.db.emitConn(); }
+}
+
+class CfDB {
+  constructor() {
+    this.kind = 'cloudflare'; this.offset = 0; this.conns = new Map(); this.lis = []; this.last = true;
+    const poke = () => this.conns.forEach(c => c.poke());
+    window.addEventListener('online', poke);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poke(); });
+  }
+  now() { return Date.now() + this.offset; }
+  conn(code) { let c = this.conns.get(code); if (!c) { c = new CfConn(this, code); this.conns.set(code, c); } return c; }
+  // 'rooms/코드/...' → [연결, 방 안 경로]. 그 밖의 경로(roomIndex 등)는 서버가 알아서 정리하므로 무시.
+  route(path) { const p = cfParts(path); if (p[0] !== 'rooms' || !p[1]) return null; return { c: this.conn(p[1]), rel: p.slice(2).join('/') }; }
+  isOnline() { const act = [...this.conns.values()].filter(c => c.watchers.length); return (typeof navigator === 'undefined' || navigator.onLine !== false) && act.every(c => c.open && c.ready); }
+  emitConn() { const v = this.isOnline(); if (v === this.last) return; this.last = v; this.lis.slice().forEach(f => { try { f(v); } catch (e) { } }); }
+  onConnection(cb) { this.lis.push(cb); setTimeout(() => cb(this.isOnline()), 0); return () => { this.lis = this.lis.filter(f => f !== cb); }; }
+  watch(path, cb) { const r = this.route(path); if (!r) { setTimeout(() => cb(null), 0); return () => { }; } const un = r.c.addWatcher(r.rel, cb); this.emitConn(); return un; }
+  async get(path) { const r = this.route(path); if (!r) return null; await r.c.waitReady(); return cfClone(cfGet(r.c.tree, cfParts(r.rel))); }
+  async update(map) {
+    const by = new Map();
+    for (const [p, v] of Object.entries(map)) { const r = this.route(p); if (!r) continue; if (!by.has(r.c)) by.set(r.c, {}); by.get(r.c)[r.rel] = normalizeVal(v, p); }
+    for (const [c, m] of by) await c.rpc({ op: 'upd', map: m });
+  }
+  async set(path, v) { return this.update({ [path]: v }); }
+  async remove(path) { return this.update({ [path]: null }); }
+  async txn(path, fn) {
+    const r = this.route(path); if (!r) return { committed: false, value: null };
+    await r.c.waitReady(); const parts = cfParts(r.rel);
+    let cur = cfClone(cfGet(r.c.tree, parts));
+    for (let n = 0; n < 12; n++) {
+      const res = fn(cfClone(cur)); if (res === undefined) return { committed: false, value: cur };
+      const val = normalizeVal(res, path);
+      const a = await r.c.rpc({ op: 'cas', path: r.rel, expect: cur, val });
+      if (a.ok) return { committed: true, value: a.val === undefined ? null : a.val };
+      cur = a.val === undefined ? null : a.val;     // 그 사이 남이 바꿨음 → 새 값으로 다시 계산
+    }
+    throw new Error('동시에 너무 많은 변경이 있어요');
+  }
+}
+
 let _fb = null, _mock = null;
 async function getFb() {
   if (_fb) return _fb;
@@ -1901,6 +2028,25 @@ async function getFb() {
   const app = appM.initializeApp(FIREBASE_CONFIG);
   _fb = new FbDB(dbM, dbM.getDatabase(app));
   return _fb;
+}
+// 온라인 DB 고르기: Cloudflare 서버가 살아 있으면 그쪽, 아니면 Firebase(옛 방식)
+const ONLINE_READY = FIREBASE_READY || CF_READY;
+let _cf = null, _cfTried = false;
+async function getDb() {
+  if (_cf) return _cf;
+  if (CF_READY && !_cfTried) {
+    const forced = /[?&]db=fb\b/.test(location.search);
+    if (!forced) {
+      try {
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+        const r = await fetch(CF_URL + '/health', { signal: ctl.signal, cache: 'no-store' }); clearTimeout(t);
+        if (r.ok) { _cf = new CfDB(); return _cf; }
+      } catch (e) { console.warn('Cloudflare 서버에 닿지 않아요', e); }
+    }
+    if (!FIREBASE_READY) throw new Error('서버에 연결하지 못했어요');
+    _cfTried = true;
+  }
+  return getFb();
 }
 function getMock() { return _mock || (_mock = new MockDB(true)); }
 
@@ -2328,7 +2474,7 @@ class HostView {
 
   /* ------------------------- 상태 반영 ------------------------- */
   onState(S, err) {
-    if (err) { toast('데이터베이스 연결 오류 — Firebase 규칙/네트워크를 확인하세요', 'err', 6000); return; }
+    if (err) { toast('서버 연결 오류 — 인터넷을 확인하고 다시 시도하세요', 'err', 6000); return; }
     const prev = this.S; this.S = S;
     if (!S) { if (!this.wiped) { toast('경매방이 삭제되었어요', 'err'); App.landing(); } return; }
     this.stage.update(S);
@@ -3189,7 +3335,7 @@ class Landing {
   mount() {
     const root = this.root = $('#app'), o = this.opts, saved = LSj.get('auction.host');
     delete document.body.dataset.mode;
-    const fb = FIREBASE_READY, dis = fb ? '' : 'disabled';
+    const fb = ONLINE_READY, dis = fb ? '' : 'disabled';
     root.innerHTML = `
     <div class="land">
       <div class="land-hero"><div class="big-emoji">🔨</div><h1>우리반 라이브 경매</h1>
@@ -3228,14 +3374,14 @@ class Landing {
   // 저장해 둔 방이 지워졌으면 "이어하기"도 같이 사라지게 (방이 있거나, 확인이 안 되면 그대로 보여 줌)
   async checkSaved(saved) {
     const box = $('#lResume', this.root); let exists = true;
-    try { const db = await getFb(); exists = !!(await db.get('rooms/' + saved.code + '/meta')); } catch (e) { exists = true; }
+    try { const db = await getDb(); exists = !!(await db.get('rooms/' + saved.code + '/meta')); } catch (e) { exists = true; }
     if (!this.root || !this.root.isConnected) return;
     if (!exists) { LS.del('auction.host'); if (box) box.remove(); } else if (box) box.hidden = false;
   }
   destroy() { this.root && this.root.removeEventListener('click', this._click); }
   async withDb(label, fn) {
     toast(label, 'info', 1500);
-    try { const db = await getFb(); await fn(db); } catch (e) { console.error(e); toast('연결 실패: ' + (e.message || e) + ' — Firebase 설정/규칙/인터넷을 확인하세요', 'err', 6000); }
+    try { const db = await getDb(); await fn(db); } catch (e) { console.error(e); toast('연결 실패: ' + (e.message || e) + ' — 인터넷 연결을 확인하고 다시 시도해 주세요', 'err', 6000); }
   }
   a_demo() { App.startDemo(); }
   a_hostCreate() {
@@ -3291,24 +3437,24 @@ const App = {
   },
   async studentEnter(code) {
     this.clear(); $('#app').innerHTML = '<div class="center-wrap"><div class="card"><h2>연결 중… ⏳</h2></div></div>';
-    let db; try { db = await getFb(); } catch (e) { toast('연결 실패: ' + (e.message || e), 'err', 5000); return this.landing({ mode: 'student', room: code }); }
+    let db; try { db = await getDb(); } catch (e) { toast('연결 실패: ' + (e.message || e), 'err', 5000); return this.landing({ mode: 'student', room: code }); }
     try {
       const meta = await db.get('rooms/' + code + '/meta');
       if (!meta) { LS.del('auction.stu.' + code); toast('경매방을 찾을 수 없어요. 코드를 확인해 주세요', 'err', 4000); return this.landing({ mode: 'student', room: code }); }
       const token = deviceToken(), saved = LSj.get('auction.stu.' + code);
       if (saved && saved.token === token) { const st = await db.get(`rooms/${code}/students/${saved.sid}`); if (st && st.claim === token) return this.enterStudent(db, code, saved.sid, token); }
       this.pickSeat(db, code, token);
-    } catch (e) { console.error(e); toast('연결 실패: Firebase 규칙/인터넷을 확인하세요', 'err', 5000); this.landing({ mode: 'student', room: code }); }
+    } catch (e) { console.error(e); toast('연결 실패: 인터넷 연결을 확인하세요', 'err', 5000); this.landing({ mode: 'student', room: code }); }
   },
   boot() {
     const q = new URLSearchParams(location.search), mode = q.get('mode'), room = (q.get('room') || '').toUpperCase().slice(0, 4);
     if (q.get('demo') === '1') return this.startDemo();
     if (q.get('demo') === 'student') return this.startDemoStudent();
-    if (mode === 'student' && room.length === 4 && FIREBASE_READY) return this.studentEnter(room);
+    if (mode === 'student' && room.length === 4 && ONLINE_READY) return this.studentEnter(room);
     this.landing({ mode, room });
     // 교사 화면이 새로고침·절전 복귀로 닫혔다면 같은 방으로 바로 다시 들어가기
     const live = LS.get('auction.hostLive'), sv = LSj.get('auction.host');
-    if (FIREBASE_READY && mode !== 'student' && live && sv && sv.code === live) setTimeout(() => this.view && this.view.a_hostResume && this.view.a_hostResume(), 50);
+    if (ONLINE_READY && mode !== 'student' && live && sv && sv.code === live) setTimeout(() => this.view && this.view.a_hostResume && this.view.a_hostResume(), 50);
   }
 };
 // 화면 아래 고정 도구줄(데모 도크)의 실제 높이를 재서 배우자교실 배지 칸이 가려지지 않게 함
