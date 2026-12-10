@@ -2518,7 +2518,7 @@ class HostView {
     const S = this.S, el = $('#hHint', this.root); const ns = studentsOf(S).length, ni = itemsOf(S).length;
     let h = '';
     if (!ns) h = `<div class="hint">① 먼저 <b>[👥 명렬표·코인]</b> 탭에서 학생 명단을 만들어 주세요 (이름 붙여넣기 또는 번호만 N명).${LSj.get('auction.rosterBook', []).length ? ' 📚 저장해 둔 명렬표를 한 번에 불러올 수도 있어요.' : ''}</div>`;
-    else if (!ni) h = `<div class="hint">② <b>[🎁 물품 세팅]</b> 탭에서 경매 물품을 등록해 주세요 (몇 개든 가능).</div>`;
+    else if (!ni) h = `<div class="hint">② <b>[🎁 물품 세팅]</b> 탭에서 경매 물품을 미리 등록하거나, 아래 <b>[➕ 물품 추가]</b>로 바로 입력해도 돼요.</div>`;
     if (el.innerHTML !== h) el.innerHTML = h;
   }
   renderControls() {
@@ -2539,6 +2539,7 @@ class HostView {
       case 'unsold': h = (left ? B('loadNext', `▶ 다음 물품 (${left}개 남음)`, 'primary big') : B('wrap', '🏁 경매 마무리 보기', 'primary big')) + inc + peek + B('requeue', '🔁 이 물품 다시 올리기') + B('pick', '📋 물품 고르기'); break;
       default: h = B('loadNext', `▶ 첫 물품 불러오기 (${left}개 대기)`, 'primary big') + inc + B('pick', '📋 물품 고르기');
     }
+    h += B('quickAdd', '➕ 물품 추가', 'ghost');   // 경매 도중에도 언제든 물품을 바로 추가
     $('#hCtl', this.root).innerHTML = h;
   }
   renderSide() {
@@ -2657,9 +2658,30 @@ class HostView {
       <div class="row end"><button data-act2="csv">📥 결과 CSV</button><button class="btn-primary" data-close>닫기</button></div>`,
       { wide: true, onMount: (el, close) => { el.addEventListener('click', e => { if (e.target.closest('[data-act2=csv]')) this.a_csv(); }); } });
   }
+  // 경매 도중에도 물품 한 개를 바로 입력: 대기열 맨 뒤에 추가하거나, 곧바로 무대에 올림
+  a_quickAdd() {
+    openModal(`<h3>➕ 물품 바로 추가</h3>
+      <p class="mut small">지금 경매가 진행 중이어도 괜찮아요. 추가해도 현재 경매는 멈추지 않아요.</p>
+      <label>물품명 (앞에 이모지를 넣으면 전광판 그림이 돼요)</label><input id="qName" maxlength="60" placeholder="예: 🍫 초코과자">
+      <label>힌트 (선택)</label><input id="qHint" maxlength="80" placeholder="예: #달콤한 간식">
+      <div class="grid2"><div><label>시작가</label><input id="qStart" type="number" min="0" value="0"></div><div style="align-self:end"><label class="inline"><input type="checkbox" id="qBlind"> 🎁 블라인드(정체 숨김)</label></div></div>
+      <div class="row wrap end"><button data-close>닫기</button><button id="qAdd">➕ 대기열에 추가</button><button class="btn-primary" id="qNow">🚀 바로 경매에 올리기</button></div>`, {
+      onMount: (el, close) => {
+        const nm = $('#qName', el); nm.focus();
+        const add = async () => {
+          const name = nm.value.trim(); if (!name) { toast('물품명을 입력하세요', 'err'); nm.focus(); return null; }
+          const order = Math.max(0, ...itemsOf(this.S).map(i => i.order)) + 1, id = iidOf(order);
+          await this.db.update({ [this.P('items/' + id)]: { order, name, hint: $('#qHint', el).value.trim() || null, start: Math.max(0, int($('#qStart', el).value, 0)), blind: $('#qBlind', el).checked, status: 'ready' } });
+          return id;
+        };
+        $('#qAdd', el).onclick = async () => { const id = await add(); if (!id) return; toast(`"${nm.value.trim()}" 추가했어요 (#${(this.S.items && this.S.items[id] || {}).order || ''})`); nm.value = ''; $('#qHint', el).value = ''; nm.focus(); };
+        $('#qNow', el).onclick = async () => { const id = await add(); if (!id) return; close(); for (let k = 0; k < 40 && !(this.S.items && this.S.items[id]); k++) await new Promise(r => setTimeout(r, 50)); await this.loadItem(id); };   // 화면 데이터에 반영될 때까지 잠깐 기다림
+        el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id !== 'qBlind') { e.preventDefault(); $('#qAdd', el).click(); } });
+      } });
+  }
   async a_loadNext() {
     const S = this.S, a = S.auction || {}; const next = itemsOf(S).find(i => i.status === 'ready' && i.id !== a.itemId);
-    if (!next) { toast('대기 중인 물품이 없어요. 유찰 물품은 [물품 세팅]에서 다시 올릴 수 있어요', 'info', 4000); return; }
+    if (!next) { toast('대기 중인 물품이 없어요. [➕ 물품 추가]로 바로 입력하거나, 유찰 물품은 [물품 세팅]에서 다시 올릴 수 있어요', 'info', 4000); return; }
     await this.loadItem(next.id);
   }
   a_loadItem(t) { return this.loadItem(t.dataset.id); }
